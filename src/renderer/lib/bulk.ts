@@ -9,6 +9,7 @@ import type {
   DomainOpStatus,
   RegistrarMeta,
 } from '../../shared/ipc';
+import { toCsv } from '../../shared/csv';
 import { OP_LABEL, unsupportedReason } from '../../shared/domain-ops';
 import { accountMetaOf } from './registrar-accounts';
 
@@ -187,10 +188,6 @@ export function isRetryable(status: DomainOpStatus): boolean {
   );
 }
 
-function csvField(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
-
 /** The results report: one row per target with its status and message. */
 export function resultsToCsv(job: BulkJob): string {
   const withCodes = hasAuthCodes(job);
@@ -207,9 +204,7 @@ export function resultsToCsv(job: BulkJob): string {
     if (withCodes) row.push(r.data?.authCode ?? '');
     return row;
   });
-  return [header, ...rows]
-    .map((row) => row.map(csvField).join(','))
-    .join('\r\n');
+  return toCsv([header, ...rows]);
 }
 
 /** Filename for a results export, e.g. "dombot-bulk-auto-renew-2026-09-04.csv". */
