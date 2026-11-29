@@ -141,6 +141,34 @@ describe('transport', () => {
     expect(lost.calls).toHaveLength(1);
   });
 
+  it.each(['E6', 'E12'])(
+    'does not replay a write for fault %s carried by a 502 response',
+    async (code) => {
+      const { sedo, calls, sleeps } = client(() => ({
+        status: 502,
+        body: fx.faultOf(code, 'Request refused'),
+      }));
+      await expect(sedo.deleteListings(['example.com'])).rejects.toMatchObject({
+        code,
+        status: 502,
+      });
+      expect(calls).toHaveLength(1);
+      expect(sleeps).toEqual([]);
+    },
+  );
+
+  it('still retries a read after a 502 carries a non-busy fault', async () => {
+    let attempts = 0;
+    const { sedo, calls, sleeps } = client(() =>
+      attempts++ === 0
+        ? { status: 502, body: fx.faultOf('E12', 'Request refused') }
+        : fx.checkMember,
+    );
+    await expect(sedo.checkMember()).resolves.toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(sleeps).toEqual([2000]);
+  });
+
   it('does not retry other faults', async () => {
     const { sedo, calls } = client(() => fx.faultOf('E5', 'no such user'));
     await expect(sedo.checkMember()).rejects.toThrow(/no such user/);
