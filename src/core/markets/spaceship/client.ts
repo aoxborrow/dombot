@@ -355,6 +355,7 @@ export class SellerHubClient {
     const started = this.clock.now();
     const endpoint = path.split('?')[0];
     let response: Response;
+    let raw: string;
     try {
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         method,
@@ -367,6 +368,11 @@ export class SellerHubClient {
         },
         ...(body !== undefined && { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      raw = await response.text().catch((error: unknown) => {
+        // The HTTP failure is usable even if its diagnostic body is lost.
+        if (!response.ok) return '';
+        throw error;
       });
     } catch (error) {
       const timedOut =
@@ -381,7 +387,6 @@ export class SellerHubClient {
         0,
       );
     }
-    const raw = await response.text();
     const took = this.clock.now() - started;
     if (took > SLOW_CALL_MS) {
       console.warn(
