@@ -590,10 +590,9 @@ export class SedoClient {
       } catch (error) {
         const retry =
           error instanceof SedoError &&
-          error.retryable &&
           // A busy fault means Sedo didn't do it, so any call may go again;
           // a lost response might have been applied, so only reads do.
-          (/^E\d+$/.test(error.code) || options.idempotent) &&
+          (error.busyFault || (options.idempotent && error.retryable)) &&
           attempt < this.maxRetries;
         if (!retry) throw error;
         await this.clock.sleep(2000 * 2 ** attempt);
