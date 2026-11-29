@@ -30,7 +30,18 @@ interface Call {
 }
 
 type Reply =
-  { status?: number; body?: unknown; headers?: Record<string, string> } | Error;
+  | { status?: number; body?: unknown; headers?: Record<string, string> }
+  | Error
+  | Response;
+
+function brokenBody(status: number, headers?: HeadersInit): Response {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.error(new DOMException('Body timed out', 'TimeoutError'));
+    },
+  });
+  return new Response(body, { status, headers });
+}
 
 function client(respond: (call: Call) => Reply) {
   const { clock, sleeps } = fakeClock();
@@ -47,6 +58,7 @@ function client(respond: (call: Call) => Reply) {
     calls.push(call);
     const reply = respond(call);
     if (reply instanceof Error) throw reply;
+    if (reply instanceof Response) return reply;
     const status = reply.status ?? 200;
     return new Response(
       reply.body === undefined ? null : JSON.stringify(reply.body),
@@ -249,6 +261,52 @@ describe('SellerHub client', () => {
     expect(String(error.message)).not.toContain(KEY);
     expect(String(error.message)).not.toContain(SECRET);
   });
+
+  it('keeps a 401 terminal when its body times out', async () => {
+    const { c, calls, sleeps } = client(() => brokenBody(401));
+    await expect(c.listingsPage()).rejects.toMatchObject({
+      status: 401,
+      code: 'AUTH',
+    });
+    expect(calls).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it('retries a read after Retry-After when a 429 body times out', async () => {
+    let attempts = 0;
+    const { c, calls, sleeps } = client(() =>
+      attempts++ === 0
+        ? brokenBody(429, { 'retry-after': '7' })
+        : { body: fx.listingsPage([], 0) },
+    );
+    await c.listingsPage();
+    expect(calls).toHaveLength(2);
+    expect(sleeps).toEqual([7000]);
+  });
+
+  it('retries a read when an otherwise successful response body times out', async () => {
+    let attempts = 0;
+    const { c, calls, sleeps } = client(() =>
+      attempts++ === 0 ? brokenBody(200) : { body: fx.listingsPage([], 0) },
+    );
+    await c.listingsPage();
+    expect(calls).toHaveLength(2);
+    expect(sleeps).toEqual([2000]);
+  });
+
+  it.each([
+    { status: 429, code: 'RATE_LIMITED', errorStatus: 429 },
+    { status: 200, code: 'TIMEOUT', errorStatus: 0 },
+  ])(
+    'sends a write once when its $status response body times out',
+    async ({ status, code, errorStatus }) => {
+      const { c, calls } = client(() => brokenBody(status));
+      await expect(
+        c.updateListing('example.com', { binPriceEnabled: true }),
+      ).rejects.toMatchObject({ status: errorStatus, code });
+      expect(calls).toHaveLength(1);
+    },
+  );
 
   it('pauses after a 429 for as long as Retry-After says', async () => {
     let n = 0;

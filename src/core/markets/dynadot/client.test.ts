@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RateLimiter, type Clock } from '../rate-limit';
 import { DynadotClient, dynadotLimiter, dynadotPacedFetch } from './client';
 import { DynadotError } from './errors';
@@ -49,7 +49,16 @@ interface Call {
   bodyText: string;
 }
 
-type Reply = { status?: number; body: unknown } | Error;
+type Reply = { status?: number; body: unknown } | Error | Response;
+
+function brokenBody(status: number, headers?: HeadersInit): Response {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.error(new DOMException('Body timed out', 'TimeoutError'));
+    },
+  });
+  return new Response(body, { status, headers });
+}
 
 function client(respond: (call: Call) => Reply) {
   const { clock, sleeps } = fakeClock();
@@ -68,6 +77,7 @@ function client(respond: (call: Call) => Reply) {
     calls.push(call);
     const reply = respond(call);
     if (reply instanceof Error) throw reply;
+    if (reply instanceof Response) return reply;
     return new Response(JSON.stringify(reply.body), {
       status: reply.status ?? 200,
       headers: { 'content-type': 'application/json' },
@@ -129,6 +139,53 @@ describe('transport', () => {
     expect(error.code).toBe('AUTH');
     expect(error.message).toBe('The provided API key is invalid.');
   });
+
+  it('keeps a 401 terminal when its body times out', async () => {
+    const { dynadot, calls, sleeps } = client(() => brokenBody(401));
+    await expect(dynadot.accountInfo()).rejects.toMatchObject({
+      status: 401,
+      code: 'AUTH',
+    });
+    expect(calls).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it('retries a read after Retry-After when a 429 body times out', async () => {
+    let attempts = 0;
+    const { dynadot, calls, sleeps } = client(() =>
+      attempts++ === 0
+        ? brokenBody(429, { 'retry-after': '7' })
+        : { body: fx.accountInfo },
+    );
+    await dynadot.accountInfo();
+    expect(calls).toHaveLength(2);
+    expect(sleeps).toEqual([7000]);
+  });
+
+  it('retries a read when an otherwise successful response body times out', async () => {
+    let attempts = 0;
+    const { dynadot, calls, sleeps } = client(() =>
+      attempts++ === 0 ? brokenBody(200) : { body: fx.accountInfo },
+    );
+    await dynadot.accountInfo();
+    expect(calls).toHaveLength(2);
+    expect(sleeps).toEqual([2000]);
+  });
+
+  it.each([
+    { status: 429, code: 'RATE_LIMITED', errorStatus: 429 },
+    { status: 200, code: 'TIMEOUT', errorStatus: 0 },
+  ])(
+    'sends a write once when its $status response body times out',
+    async ({ status, code, errorStatus }) => {
+      const { dynadot, calls } = client(() => brokenBody(status));
+      await expect(dynadot.addExternal(['example.com'])).rejects.toMatchObject({
+        status: errorStatus,
+        code,
+      });
+      expect(calls).toHaveLength(1);
+    },
+  );
 
   it('waits out a 429 before trying a read again', async () => {
     let n = 0;
@@ -469,6 +526,49 @@ describe('wire', () => {
 });
 
 describe('dynadotPacedFetch', () => {
+  it('pauses a queued registrar request when a market 429 body fails', async () => {
+    const { clock } = fakeClock();
+    const limiterKey = 'market-body-test';
+    dynadotLimiter(limiterKey, clock);
+    let body!: ReadableStreamDefaultController;
+    const marketFetch = vi.fn(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start: (controller) => {
+              body = controller;
+            },
+          }),
+          { status: 429, headers: { 'retry-after': '7' } },
+        ),
+    );
+    const dynadot = new DynadotClient({
+      apiKey: KEY,
+      apiSecret: SECRET,
+      clock,
+      limiterKey,
+      fetch: marketFetch,
+    });
+    const startedAt = clock.now();
+    const registrarFetch = vi.fn(async () => {
+      expect(clock.now() - startedAt).toBe(7000);
+      return new Response('{}');
+    });
+    const marketRequest = expect(
+      dynadot.addExternal(['example.com']),
+    ).rejects.toMatchObject({ status: 429, code: 'RATE_LIMITED' });
+    await vi.waitFor(() => expect(marketFetch).toHaveBeenCalledOnce());
+    const registrarRequest = dynadotPacedFetch(
+      limiterKey,
+      registrarFetch,
+    )('https://api.dynadot.com/restful/v2/x');
+    expect(registrarFetch).not.toHaveBeenCalled();
+    body.error(new TypeError('Body stream broke'));
+    await marketRequest;
+    await registrarRequest;
+    expect(registrarFetch).toHaveBeenCalledOnce();
+  });
+
   it('pauses the key’s limiter when Dynadot’s envelope says 429', async () => {
     const { clock, sleeps } = fakeClock();
     // The market client's limiter for this key, first made with a fake clock.
