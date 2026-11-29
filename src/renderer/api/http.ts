@@ -202,7 +202,7 @@ async function driveBulk(jobId: string, seenResults: number): Promise<void> {
         };
         for (const l of progressListeners) l(p);
       }
-      seen = revived.results.length;
+      seen = Math.max(seen, revived.results.length);
       if (revived.status !== 'running') {
         for (const l of finishedListeners) l(revived);
         return;
@@ -326,7 +326,7 @@ export function createHttpApi(): DombotApi {
 
     startBulk: async (targets, op) => {
       const job = reviveJob(await call<BulkJob>('startBulk', [targets, op]))!;
-      void driveBulk(job.id, 0);
+      if (job.status === 'running') void driveBulk(job.id, job.results.length);
       return job;
     },
     cancelBulk: m('cancelBulk'),
