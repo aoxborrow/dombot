@@ -141,9 +141,9 @@ export default function App() {
   // Mirror the main-process bulk job: pick up one already running (or the last
   // finished one) on launch, then stream item results onto the rows.
   useEffect(() => {
-    void attachBulk();
     const offProgress = window.api.onBulkProgress(applyBulkProgress);
     const offFinished = window.api.onBulkFinished(applyBulkFinished);
+    void attachBulk();
     return () => {
       offProgress();
       offFinished();

@@ -833,6 +833,8 @@ export interface BulkJob {
   op: DomainOp;
   status: 'running' | 'done' | 'cancelled';
   total: number;
+  /** Targets still queued or in flight. Older hosts may omit this. */
+  outstandingTargets?: DomainTarget[];
   /** Results so far, in completion order. */
   results: DomainOpResult[];
   counts: Record<DomainOpStatus, number>;
