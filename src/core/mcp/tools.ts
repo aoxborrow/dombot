@@ -1356,10 +1356,9 @@ export function registerTools(server: McpServer): void {
     },
     async ({ domain, capitalization }) => {
       const key = assertInPortfolio(domain);
-      const changed = setDomainSpellings([
-        { domainName: key, spelling: capitalization },
-      ]);
-      const marketErrors = changed.length ? await pushSpellings(changed) : [];
+      setDomainSpellings([{ domainName: key, spelling: capitalization }]);
+      // Even when unchanged: setting it again retries a market that refused.
+      const marketErrors = await pushSpellings([key]);
       return localWrite({
         domain: key,
         capitalization: domainSpelling(key),

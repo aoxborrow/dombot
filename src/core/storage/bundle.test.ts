@@ -212,6 +212,8 @@ describe('export → import', () => {
     await importBundle(JSON.stringify(v4));
     expect(getFolders().folders.map((f) => f.name)).toEqual(['Keepers']);
     expect(buildBundle(APP).version).toBe(10);
+    // The release before capitalization: its backups still import.
+    expect(parseBundle(JSON.stringify({ ...v4, version: 9 })).version).toBe(10);
     expect(() => parseBundle(JSON.stringify({ ...v4, version: 11 }))).toThrow(
       /newer DomBot/,
     );

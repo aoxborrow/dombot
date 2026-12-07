@@ -685,8 +685,11 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
   setDomainSpellings: method(
     z.tuple([s.domainSpellingInputs]),
     async (inputs) => {
-      const changed = setDomainSpellings(inputs);
-      const marketErrors = changed.length ? await pushSpellings(changed) : [];
+      setDomainSpellings(inputs);
+      // Every name asked about, changed or not: saving again retries a
+      // market that refused it before. Listings that already show it are
+      // skipped.
+      const marketErrors = await pushSpellings(inputs.map((i) => i.domainName));
       return { spellings: getDomainSpellings(), marketErrors };
     },
   ),
