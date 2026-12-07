@@ -564,8 +564,9 @@ export function buildRows(
     // cell for a name only Unicode can capitalize. A cell in capitals from
     // end to end (EXAMPLE.COM) is how some registrars export every name,
     // not a capitalization anyone chose, so it's left out, except in
-    // DomBot's own export, which writes yours. A punycode (xn--) cell's
-    // capitals say nothing about the Unicode name, so it's never read.
+    // DomBot's own export, which writes yours. Capitals in a punycode
+    // (xn--) label say nothing about its Unicode letters, so a cell with
+    // one is left out; capitals on its other labels count.
     const ownExport = setup.format?.id === 'dombot';
     const spelling = [
       domainCol !== -1 ? cells[domainCol] : '',
@@ -574,7 +575,9 @@ export function buildRows(
       .map((cell) => nameInCell(cell ?? ''))
       .filter(
         (typed) =>
-          !/(^|\.)xn--/i.test(typed) &&
+          !typed
+            .split('.')
+            .some((label) => /^xn--/i.test(label) && /[A-Z]/.test(label)) &&
           (ownExport || typed !== typed.toUpperCase()),
       )
       .map((typed) => typedSpelling(domain, typed))

@@ -52,9 +52,13 @@ describe('reading a file', () => {
   });
 
   it('reads no capitalization from a punycode cell in capitals', () => {
-    const r = run('Domain\nXN--MNICH-KVA.DE\nxn--mnich-kva.De\n');
+    const r = run(
+      'Domain\nXN--MNICH-KVA.DE\nXn--mnich-kva.De\nMyName.xn--p1ai\n',
+    );
     expect(r.rows.map((x) => [x.domain, x.spelling])).toEqual([
       ['xn--mnich-kva.de', undefined],
+      // Capitals typed on the other labels still count.
+      ['myname.xn--p1ai', 'MyName.рф'],
     ]);
   });
 
