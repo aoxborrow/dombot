@@ -66,3 +66,18 @@ export function rangeKeys(
   if (from === -1 || to === -1) return null;
   return keys.slice(Math.min(from, to), Math.max(from, to) + 1);
 }
+
+/**
+ * A React key for each row, in order: its own key, or that key with `#n` on
+ * a repeat. Two rows with one key make React lose track of one of them: it's
+ * left on screen after the rows change (a sold name staying on Owned after
+ * Archive, #290). Selection still goes by the row's own key.
+ */
+export function uniqueKeys(keys: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return keys.map((k) => {
+    const n = seen.get(k) ?? 0;
+    seen.set(k, n + 1);
+    return n === 0 ? k : `${k}#${n}`;
+  });
+}
