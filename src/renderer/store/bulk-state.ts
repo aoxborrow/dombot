@@ -1,16 +1,13 @@
+import {
+  confirmPortfolioPatch,
+  type PortfolioDetailState,
+} from './portfolio-optimism';
 import { domainKey } from '../../shared/account-key';
-import type {
-  BulkJob,
-  Domain,
-  DomainOpResult,
-  DomainTarget,
-} from '../../shared/ipc';
+import type { BulkJob, DomainOpResult, DomainTarget } from '../../shared/ipc';
 
-interface BulkState {
+interface BulkState extends PortfolioDetailState {
   bulk: BulkJob | null;
   singleMutations: Record<string, number>;
-  enriched: Record<string, Domain>;
-  portfolio: Domain[];
 }
 
 /** Fall back to targets already known for this job when an older host omits them. */
@@ -117,7 +114,7 @@ export function applyBulkSnapshot(
   let bulk =
     incoming &&
     withKnownBulkTargets(incoming, current?.outstandingTargets, recorded);
-  let enriched = state.enriched;
+  let { enriched, optimisticDetail } = state;
   if (bulk) {
     const nextResults = bulk.results.slice(recorded);
     if (current) {
@@ -139,18 +136,20 @@ export function applyBulkSnapshot(
       for (const { target, status, patch } of nextResults) {
         if (status !== 'ok' || !patch) continue;
         const key = domainKey(target);
-        const base =
-          enriched[key] ??
-          state.portfolio.find((row) => domainKey(row) === key);
-        if (!base) continue;
-        if (enriched === state.enriched) enriched = { ...enriched };
-        enriched[key] = { ...base, ...patch };
+        const updated = confirmPortfolioPatch(
+          { portfolio: state.portfolio, enriched, optimisticDetail },
+          key,
+          patch,
+        );
+        enriched = updated.enriched ?? enriched;
+        optimisticDetail = updated.optimisticDetail ?? optimisticDetail;
       }
     }
   }
   return {
     bulk,
     enriched,
+    optimisticDetail,
     mutating: projectMutating(state.singleMutations, bulk),
   };
 }

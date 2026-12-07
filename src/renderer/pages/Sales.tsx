@@ -1,3 +1,4 @@
+import { selectDisplayedDetail } from '../store/portfolio-optimism';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -204,7 +205,7 @@ export default function Sales() {
   // be so. A name in more than one account gets neither: like Send auth
   // code, DomBot won't guess which.
   const portfolio = useAppStore((s) => s.portfolio);
-  const enriched = useAppStore((s) => s.enriched);
+  const enriched = useAppStore(selectDisplayedDetail);
   const enrichVisible = useAppStore((s) => s.enrichVisible);
   const heldDomains = useMemo(() => {
     const pending = new Set(records.filter(isPending).map((r) => r.name));

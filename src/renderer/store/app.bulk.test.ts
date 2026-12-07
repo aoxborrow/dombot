@@ -1,3 +1,4 @@
+import { selectDisplayedDetail } from './portfolio-optimism';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { domainKey } from '../../shared/account-key';
 import type {
@@ -70,6 +71,7 @@ beforeEach(() => {
     enriched: {},
     mutating: {},
     singleMutations: {},
+    optimisticDetail: {},
     bulk: null,
   });
 });
@@ -330,4 +332,31 @@ describe('bulk auth codes', () => {
     expect(bulk?.results).toEqual([withCode]);
     expect(bulk?.counts.ok).toBe(1);
   });
+});
+
+describe('overlapping row updates', () => {
+  it.each([{ nameservers: ['ns1.example'] }, { locked: true }])(
+    'keeps confirmed bulk fields %o after a single edit fails',
+    async (patch) => {
+      const single = Promise.withResolvers<DomainOpResult>();
+      stubApi({
+        applyDomainOp: () => single.promise,
+        startBulk: async () => running,
+      });
+      const store = useAppStore.getState();
+      const pending = store.applyDomainOp(first, lock, { locked: true });
+      expect(
+        selectDisplayedDetail(useAppStore.getState())[firstKey].locked,
+      ).toBe(true);
+      await store.startBulk([first, second], lock);
+      store.applyBulkProgress({ ...progress, result: { ...result, patch } });
+      single.resolve({ target: first, status: 'failed', message: 'declined' });
+      await pending;
+      expect(useAppStore.getState().enriched[firstKey]).toMatchObject({
+        locked: false,
+        ...patch,
+      });
+      expect(useAppStore.getState().optimisticDetail).toEqual({});
+    },
+  );
 });

@@ -1,3 +1,4 @@
+import { selectDisplayedDetail } from '../../store/portfolio-optimism';
 import { domainKey } from '../../../shared/account-key';
 import { useMemo, useState } from 'react';
 import { ChevronRight, Copy } from 'lucide-react';
@@ -104,7 +105,7 @@ export function BulkActionDialog({
 }) {
   const bulk = useAppStore((s) => s.bulk);
   const registrars = useAppStore((s) => s.registrars);
-  const enriched = useAppStore((s) => s.enriched);
+  const enriched = useAppStore(selectDisplayedDetail);
   const pricing = useAppStore((s) => s.pricing);
   const startBulk = useAppStore((s) => s.startBulk);
   const cancelBulk = useAppStore((s) => s.cancelBulk);
