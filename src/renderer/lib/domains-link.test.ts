@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { domainsLink, parseDomainsLink } from './domains-link';
+import {
+  domainsLink,
+  marketStatesForView,
+  parseDomainsLink,
+} from './domains-link';
 
 describe('domainsLink', () => {
   it('is plain / with no filters', () => {
@@ -34,5 +38,31 @@ describe('domainsLink', () => {
       states: ['active'],
       comparisons: [],
     });
+  });
+});
+
+describe('marketStatesForView', () => {
+  it('opens Listings on Active, from Owned or Archive', () => {
+    expect(marketStatesForView('owned', 'listings', [])).toEqual(['active']);
+    expect(marketStatesForView('owned', 'listings', ['none'])).toEqual([
+      'active',
+    ]);
+    expect(marketStatesForView('archive', 'listings', ['pending'])).toEqual([
+      'active',
+    ]);
+  });
+
+  it('clears the Status leaving Listings, so Owned is every name', () => {
+    expect(marketStatesForView('listings', 'owned', ['active'])).toEqual([]);
+    expect(marketStatesForView('listings', 'archive', ['none'])).toEqual([]);
+  });
+
+  it('keeps a Status picked elsewhere', () => {
+    expect(marketStatesForView('owned', 'archive', ['pending'])).toEqual([
+      'pending',
+    ]);
+    expect(marketStatesForView('listings', 'listings', ['none'])).toEqual([
+      'none',
+    ]);
   });
 });

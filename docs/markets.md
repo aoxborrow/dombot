@@ -374,9 +374,12 @@ saved, so the Domains table shows it before the next sync.
 ## Domains table and actions
 
 Once a market account is connected, Domains has three views: **Owned**,
-**Listings** and **Archive** (`?view=listings`, `?view=archive`). Owned and
-Listings show the same names, the ones you hold, with different columns;
-Listings' count in the switch is how many of them are live on a market:
+**Listings** and **Archive** (`?view=listings`, `?view=archive`). Owned is
+every name you hold. Listings opens on the ones live on a market: switching
+to it turns on the Markets filter with Status set to Active, the same pick
+as the Listed card, so its rows match the count in the switch. The filter
+shows as on and can be changed (Not listed, Pending, Inactive, Rejected);
+leaving Listings clears the Status, so Owned and Archive show every name:
 
 - **Owned** keeps one **Listed** column for the markets: every connected
   market's logo, always in the same order, in the colour its listing cell's

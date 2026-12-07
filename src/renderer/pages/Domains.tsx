@@ -1,7 +1,11 @@
 import { accountNumber, accountTitle } from '../../shared/account-label';
 import { syncProblems } from '../lib/activity';
 import { multiAccountRegistrars } from '../lib/registrar-accounts';
-import { parseDomainsLink } from '../lib/domains-link';
+import {
+  LISTINGS_STATES,
+  marketStatesForView,
+  parseDomainsLink,
+} from '../lib/domains-link';
 import {
   importedRegistrarName,
   registrarFilterOptions,
@@ -1382,7 +1386,12 @@ export default function Domains() {
     () => ({
       ...NO_MARKETS_FILTER,
       markets: linked.markets ?? [],
-      states: linked.states ?? [],
+      // Listings opens on its listed names unless the link picks a Status.
+      states: linked.states?.length
+        ? linked.states
+        : linked.view === 'listings'
+          ? [...LISTINGS_STATES]
+          : [],
       comparisons: linked.comparisons ?? [],
     }),
   );
@@ -1952,6 +1961,13 @@ export default function Domains() {
       setCreated(NO_DATE_RANGE);
     }
     if (next === 'archive') setPricingFilter(NO_PRICING_FILTER);
+    // Listings shows the names for sale: the Markets filter's Active, on
+    // and visible so it can be changed (Not listed, Pending, …). Leaving
+    // clears it, so Owned is every name again.
+    setMarketsFilter({
+      ...marketsFilter,
+      states: marketStatesForView(view, next, marketsFilter.states),
+    });
     setPage(0);
     const nextParams = new URLSearchParams(params);
     if (next === 'owned') nextParams.delete('view');
