@@ -43,9 +43,14 @@ export class SedoError extends Error {
     this.status = status;
   }
 
-  /** Worth retrying: Sedo said it's busy, a server error, or no response. */
+  /** An explicit provider fault that permits resending a write. */
+  get busyFault(): boolean {
+    return BUSY.has(this.code);
+  }
+
+  /** Worth retrying a read: a busy fault, a server error, or no response. */
   get retryable(): boolean {
-    return BUSY.has(this.code) || this.status === 0 || this.status >= 500;
+    return this.busyFault || this.status === 0 || this.status >= 500;
   }
 
   /** The partner ID, sign key, username or password is missing or wrong. */
