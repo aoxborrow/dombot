@@ -259,4 +259,62 @@ describe('bulk progress ordering', () => {
     expect(useAppStore.getState().enriched[firstKey].locked).toBe(true);
     expect(useAppStore.getState().enriched[secondKey].locked).toBe(true);
   });
+
+  it('overlays results recovered when progress beats the starting snapshot', async () => {
+    const start = Promise.withResolvers<BulkJob>();
+    stubApi({
+      startBulk: () => start.promise,
+      getBulkJob: async () => ({
+        ...running,
+        results: [result],
+        counts: { ...counts, ok: 1 },
+        outstandingTargets: [second],
+      }),
+    });
+    const store = useAppStore.getState();
+    const starting = store.startBulk([first, second], lock);
+    store.applyBulkProgress(progress);
+    await vi.waitFor(() =>
+      expect(useAppStore.getState().bulk?.results).toEqual([result]),
+    );
+    start.resolve(running);
+    await starting;
+    expect(useAppStore.getState().enriched[firstKey].locked).toBe(true);
+    expect(useAppStore.getState().mutating).toEqual({ [secondKey]: true });
+  });
+
+  it('does not overlay an old job first seen at launch', async () => {
+    stubApi({ getBulkJob: async () => finished });
+    await useAppStore.getState().attachBulk();
+    expect(useAppStore.getState().bulk?.results).toHaveLength(2);
+    expect(useAppStore.getState().enriched).toEqual({});
+  });
+});
+
+describe('bulk auth codes', () => {
+  const codes: DomainOp = { kind: 'authCode' };
+  const redacted: DomainOpResult = { target: first, status: 'ok', message: '' };
+  const withCode = { ...redacted, data: { authCode: 'EPP-1' } };
+  const job = (results: DomainOpResult[], status: BulkJob['status']) => ({
+    ...running,
+    op: codes,
+    total: 1,
+    status,
+    finishedAt: status === 'running' ? null : 2,
+    results,
+    counts: { ...counts, ok: results.length },
+    outstandingTargets: status === 'running' ? [first] : [],
+  });
+
+  it('fills in a code that a redacted snapshot left out', () => {
+    useAppStore.setState({ bulk: job([redacted], 'done') });
+    useAppStore.getState().applyBulkFinished(job([withCode], 'done'));
+    expect(useAppStore.getState().bulk?.results).toEqual([withCode]);
+  });
+
+  it('keeps a code a later redacted snapshot leaves out', () => {
+    useAppStore.setState({ bulk: job([withCode], 'done') });
+    useAppStore.getState().applyBulkFinished(job([redacted], 'done'));
+    expect(useAppStore.getState().bulk?.results).toEqual([withCode]);
+  });
 });

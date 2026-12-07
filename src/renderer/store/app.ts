@@ -364,7 +364,8 @@ interface AppState {
   startBulk: (targets: DomainTarget[], op: DomainOp) => Promise<BulkJob>;
   cancelBulk: () => Promise<void>;
   /** Re-read the current/last job from main (launch, or after navigating). */
-  attachBulk: () => Promise<void>;
+  /** `live`: called for a progress or completion event of a running job. */
+  attachBulk: (live?: boolean) => Promise<void>;
   /** Event handlers wired once in App: overlay each item's patch on its row. */
   applyBulkProgress: (p: BulkProgress) => void;
   applyBulkFinished: (job: BulkJob) => void;
@@ -1098,12 +1099,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const job = get().bulk;
     if (job && job.status === 'running') await window.api.cancelBulk(job.id);
   },
-  attachBulk: async () => {
+  attachBulk: async (live = false) => {
     const observed = get().bulk;
     const job = await window.api.getBulkJob();
     set((state) =>
       acceptsBulkSnapshot(observed, state.bulk, job)
-        ? applyBulkSnapshot(state, job)
+        ? applyBulkSnapshot(state, job, live)
         : state,
     );
   },
@@ -1128,7 +1129,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     if (needsSnapshot && !bulkProgressRefresh) {
       bulkProgressRefresh = get()
-        .attachBulk()
+        .attachBulk(true)
         .catch(() => {
           // A later progress or completion event can reconcile.
         })
@@ -1147,7 +1148,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       )
         return state;
       return acceptsBulkSnapshot(current, current, job)
-        ? applyBulkSnapshot(state, job)
+        ? applyBulkSnapshot(state, job, true)
         : state;
     }),
   rememberNameservers: async (nameservers) => {

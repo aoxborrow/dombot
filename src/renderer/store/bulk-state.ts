@@ -1,5 +1,10 @@
 import { domainKey } from '../../shared/account-key';
-import type { BulkJob, Domain, DomainTarget } from '../../shared/ipc';
+import type {
+  BulkJob,
+  Domain,
+  DomainOpResult,
+  DomainTarget,
+} from '../../shared/ipc';
 
 interface BulkState {
   bulk: BulkJob | null;
@@ -77,19 +82,60 @@ export function acceptsBulkSnapshot(
   );
 }
 
-export function applyBulkSnapshot(state: BulkState, incoming: BulkJob | null) {
+/**
+ * Keep a result this window already holds, but take the auth code from a
+ * later copy of the same result when this one arrived without it (a host
+ * strips it from the stored job, so which copy lands first is a race).
+ */
+function mergeResult(
+  held: DomainOpResult,
+  incoming: DomainOpResult | undefined,
+): DomainOpResult {
+  if (
+    !incoming ||
+    held.data?.authCode ||
+    !incoming.data?.authCode ||
+    domainKey(held.target) !== domainKey(incoming.target)
+  )
+    return held;
+  return { ...held, data: { ...held.data, ...incoming.data } };
+}
+
+/**
+ * `live`: the snapshot answers an event for a job running in this session
+ * (a progress or completion event), so the results it holds that this
+ * window hasn't seen are fresh enough to overlay on the rows. A job first
+ * seen at launch is not overlaid: its results may be older than the cache.
+ */
+export function applyBulkSnapshot(
+  state: BulkState,
+  incoming: BulkJob | null,
+  live = false,
+) {
   const current = incoming?.id === state.bulk?.id ? state.bulk : null;
   const recorded = current?.results.length ?? 0;
   let bulk =
     incoming &&
     withKnownBulkTargets(incoming, current?.outstandingTargets, recorded);
   let enriched = state.enriched;
-  if (bulk && current) {
+  if (bulk) {
     const nextResults = bulk.results.slice(recorded);
-    // A host may strip sensitive result data between steps. Keep the prefix
-    // already received by this window for the same job.
-    bulk = { ...bulk, results: [...current.results, ...nextResults] };
-    if (current.status === 'running') {
+    if (current) {
+      // A host may strip sensitive result data between steps. Keep the prefix
+      // already received by this window for the same job, filling in any
+      // auth code it lacked from the incoming copy.
+      const incomingResults = bulk.results;
+      bulk = {
+        ...bulk,
+        results: [
+          ...current.results.map((r, i) => mergeResult(r, incomingResults[i])),
+          ...nextResults,
+        ],
+      };
+    }
+    // Overlay results while the job runs, and the ones recovered when this
+    // window first sees a live job (progress that beat startBulk's answer).
+    if (current ? current.status === 'running' : live) {
       for (const { target, status, patch } of nextResults) {
         if (status !== 'ok' || !patch) continue;
         const key = domainKey(target);
