@@ -157,6 +157,25 @@ describe('resultsToCsv', () => {
     expect(header).not.toContain('Auth code');
   });
 
+  it('quotes multiline text and guards formula-like export cells', () => {
+    const j = job({ kind: 'authCode' }, [
+      result('a.com', {
+        target: {
+          domainName: 'a.com',
+          registrar: 'dynadot',
+          accountId: '+example',
+        },
+        message: ' ="sample, text"\r\nnext line',
+        data: { authCode: '@example' },
+      }),
+    ]);
+
+    expect(resultsToCsv(j)).toBe(
+      'Domain,Registrar,Account ID,Status,Message,Auth code\r\n' +
+        "a.com,dynadot,'+example,Done,\"' =\"\"sample, text\"\"\r\nnext line\",'@example",
+    );
+  });
+
   it('adds the Auth code column and values when present', () => {
     const j = job({ kind: 'authCode' }, [
       result('a.com', { data: { authCode: 'EPP-1' } }),
