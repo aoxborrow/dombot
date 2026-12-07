@@ -1948,6 +1948,21 @@ export default function Domains() {
     setSortDir(useDefault ? fallback.sortDir : 'asc');
   }, [shownColumnKeys, sortKey]);
 
+  // Listings shows the names for sale: the Markets filter's Active, on and
+  // visible so it can be changed (Not listed, Pending, …). Leaving clears
+  // it, so Owned is every name again. Driven by the view itself, so the
+  // logo and the Domains tab (both plain links to /) leave it the same way.
+  const prevView = useRef(view);
+  useEffect(() => {
+    const from = prevView.current;
+    if (from === view) return;
+    prevView.current = view;
+    setMarketsFilter((f) => ({
+      ...f,
+      states: marketStatesForView(from, view, f.states),
+    }));
+  }, [view]);
+
   function setListView(next: DomainsView) {
     // The filters every view has stay: a folder's Owned names, then its
     // listings, then the ones you no longer hold. Those a view lacks go,
@@ -1961,13 +1976,6 @@ export default function Domains() {
       setCreated(NO_DATE_RANGE);
     }
     if (next === 'archive') setPricingFilter(NO_PRICING_FILTER);
-    // Listings shows the names for sale: the Markets filter's Active, on
-    // and visible so it can be changed (Not listed, Pending, …). Leaving
-    // clears it, so Owned is every name again.
-    setMarketsFilter({
-      ...marketsFilter,
-      states: marketStatesForView(view, next, marketsFilter.states),
-    });
     setPage(0);
     const nextParams = new URLSearchParams(params);
     if (next === 'owned') nextParams.delete('view');
