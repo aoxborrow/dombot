@@ -8,6 +8,7 @@ import {
 } from '../../storage/namespace';
 import type { AnyMarketAdapter } from './registry';
 import {
+  listingTrafficHistory,
   marketTraffic,
   searchHistory,
   snapshotSearches,
@@ -178,5 +179,54 @@ describe('snapshotSearches', () => {
       ['2026-10-08', 60],
     ]);
     expect(searchHistory(A, 'b.com')).toEqual([]);
+  });
+});
+
+describe('listingTrafficHistory', () => {
+  it('groups selected listings and accounts by date within the reporting year', async () => {
+    const { fake } = adapter({
+      'a.com': {
+        '2025-10-28': 50,
+        '2025-10-29': 6,
+        '2026-10-27': 2,
+        '2026-10-29': 9,
+      },
+      'b.com': { '2026-10-27': 7, '2026-10-20': 8 },
+      'hidden.com': { '2026-10-27': 90 },
+    });
+    const other = adapter({ 'a.com': { '2026-10-27': 6 } }).fake;
+    const disabled = adapter({ 'a.com': { '2026-10-27': 60 } }).fake;
+    await syncDomainTraffic(
+      fake,
+      ['a.com', 'b.com', 'hidden.com'].map((name) => listing(name)),
+      10,
+      NOW,
+    );
+    await syncDomainTraffic(
+      { ...other, accountId: 'other' },
+      [listing('a.com')],
+      10,
+      NOW,
+    );
+    await syncDomainTraffic(
+      { ...disabled, accountId: 'disabled' },
+      [listing('a.com')],
+      10,
+      NOW,
+    );
+    expect(
+      listingTrafficHistory(
+        new Set([A, 'other']),
+        new Set(['a.com', 'b.com']),
+        '2026-10-28',
+      ),
+    ).toEqual({
+      through: '2026-10-28',
+      days: [
+        { date: '2026-10-27', views: 15, leads: 2 },
+        { date: '2026-10-20', views: 8, leads: 1 },
+        { date: '2025-10-29', views: 6, leads: 1 },
+      ],
+    });
   });
 });

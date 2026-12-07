@@ -191,6 +191,8 @@ const api: DombotApi = {
     ipcRenderer.invoke(IpcChannels.syncMarketAccount, accountId),
   getMarketListings: () => ipcRenderer.invoke(IpcChannels.getMarketListings),
   getMarketSales: () => ipcRenderer.invoke(IpcChannels.getMarketSales),
+  getListingTrafficHistory: (names) =>
+    ipcRenderer.invoke(IpcChannels.getListingTrafficHistory, names),
   getMarketTraffic: () => ipcRenderer.invoke(IpcChannels.getMarketTraffic),
   writeMarketListings: (...args) =>
     ipcRenderer.invoke(IpcChannels.writeMarketListings, ...args),
