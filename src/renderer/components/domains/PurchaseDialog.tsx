@@ -29,6 +29,7 @@ import {
   notesNearLimit,
   notesTextareaClass,
 } from './NotesLimit';
+import { DomainName } from './DomainName';
 
 /** Hand-registered (the registry fee) or bought from someone. */
 export type AcquisitionSide = 'registration' | 'purchase';
@@ -310,7 +311,9 @@ export function PurchaseDialog({
           <div className="flex flex-col gap-3 rounded-md border border-destructive/30 bg-destructive/5 p-3">
             <p className="text-sm">
               Remove the {NOUN[savedSide ?? side]} date and amount for{' '}
-              <span className="font-mono font-medium">{domain.domainName}</span>
+              <span className="font-mono font-medium">
+                <DomainName name={domain.domainName} />
+              </span>
               ? The notes stay.
             </p>
             <div className="flex justify-end gap-2">

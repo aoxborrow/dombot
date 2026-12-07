@@ -18,6 +18,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { DomainName } from './DomainName';
+import { spelled } from '../../lib/spelling';
 
 /**
  * Fetches and shows a domain's authorization (EPP / transfer) code. The code
@@ -62,7 +64,7 @@ export function AuthCodeDialog({
     if (!code) return;
     try {
       await navigator.clipboard.writeText(code);
-      toast.success(`Auth code for ${domain.domainName} copied`);
+      toast.success(`Auth code for ${spelled(domain.domainName)} copied`);
     } catch {
       toast.error('Couldn’t copy to the clipboard');
     }
@@ -81,7 +83,7 @@ export function AuthCodeDialog({
           <DialogDescription>
             The authorization (EPP) code for{' '}
             <span className="font-mono text-foreground">
-              {domain.domainName}
+              <DomainName name={domain.domainName} />
             </span>
             . A gaining registrar needs it to transfer the domain away — treat
             it as a secret.

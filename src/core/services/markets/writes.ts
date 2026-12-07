@@ -1,5 +1,6 @@
 import type { RegistrarName } from '@aoxborrow/registrar-client';
-import { toAscii } from '../../../shared/domain-name';
+import { toAscii, toUnicode } from '../../../shared/domain-name';
+import { sameSpelling } from '../../../shared/domain-spelling';
 import type {
   MarketListing,
   MarketListingChange,
@@ -11,6 +12,7 @@ import type {
 } from '../../markets/afternic/types';
 import { broadcastPortfolioChanged } from '../../events';
 import { applyDomainOp } from '../domain-ops';
+import { getDomainSpellings } from '../domain-spellings';
 import { getListPrices } from '../list-prices';
 import { findRegistrarsForDomain, resolveDomainAccount } from '../registrars';
 import { activeMarketAccounts, marketAccount, marketAdapter } from './accounts';
@@ -80,8 +82,26 @@ async function inBatches<T>(
 }
 
 /**
+ * A change with your capitalization of the name as its display name, on a
+ * market that shows buyers one (Afternic, SellerHub). A change that names a
+ * display name itself keeps it; a name you haven't capitalized sends none,
+ * so the market keeps what it has. Other markets get the plain name only.
+ */
+export function withSpelling(
+  change: MarketListingChange,
+  adapter: Pick<AnyMarketAdapter, 'capabilities'>,
+  spellings: Readonly<Record<string, string>>,
+): MarketListingChange {
+  if (!adapter.capabilities.displayName || change.displayName !== undefined)
+    return change;
+  const spelling = spellings[toAscii(change.name)];
+  return spelling ? { ...change, displayName: spelling } : change;
+}
+
+/**
  * List or update names on a market account. Each change sets only the fields
- * it gives; a name that isn't listed yet is listed.
+ * it gives; a name that isn't listed yet is listed. A market that shows
+ * buyers a capitalized name gets yours (`withSpelling`).
  */
 export async function writeMarketListings(
   accountId: string,
@@ -89,14 +109,16 @@ export async function writeMarketListings(
   options: WriteOptions = {},
 ): Promise<MarketWriteResult[]> {
   const adapter = enabledAdapter(accountId);
+  const spellings = getDomainSpellings();
+  const spelled = asked.map((c) => withSpelling(c, adapter, spellings));
   // A market that won't take a listing until it has verified the name
   // (Dynadot) has nothing of a pending one: DomBot's row is the listing, so
   // a change to it keeps what it doesn't give.
   const changes = adapter.listVerified
-    ? asked.map((c) =>
+    ? spelled.map((c) =>
         withPendingListing(c, cachedListing(accountId, toAscii(c.name))),
       )
-    : asked;
+    : spelled;
   const skipped = new Map<string, MarketWriteResult>();
   const toSend = options.skipUnchanged
     ? changes.filter((c) => {
@@ -284,6 +306,68 @@ export async function pushAskingPrices(
       failed(name, 'NO_RESULT', 'The market returned no result for this name.')
     );
   });
+}
+
+/** A listing that couldn't take a new capitalization. */
+export interface SpellingFailure {
+  name: string;
+  /** The market account's label. */
+  market: string;
+  message: string;
+}
+
+/**
+ * Sends your capitalization of these names to every enabled market account
+ * that lists them and shows buyers a capitalized name, where the listing
+ * shows the name differently. A cleared spelling sends the plain name.
+ * Nothing changes at a registrar. Returns the listings that refused it.
+ */
+export async function pushSpellings(
+  names: readonly string[],
+): Promise<SpellingFailure[]> {
+  const spellings = getDomainSpellings();
+  const failures: SpellingFailure[] = [];
+  for (const account of activeMarketAccounts()) {
+    let adapter: AnyMarketAdapter;
+    try {
+      adapter = marketAdapter(account.id);
+    } catch {
+      continue;
+    }
+    if (!adapter.capabilities.displayName) continue;
+    const changes: MarketListingChange[] = [];
+    for (const raw of names) {
+      const name = toAscii(raw);
+      const listing = cachedListing(account.id, name);
+      if (!listing || listing.status === 'sold') continue;
+      const wanted = spellings[name] ?? toUnicode(name);
+      if (sameSpelling(listing.displayName ?? listing.name, wanted)) continue;
+      changes.push({ name, displayName: wanted });
+    }
+    if (!changes.length) continue;
+    try {
+      const results = await writeMarketListings(account.id, changes, {
+        silent: true,
+      });
+      for (const r of results) {
+        if (!r.ok)
+          failures.push({
+            name: r.name,
+            market: account.label,
+            message: r.error?.message ?? 'The market refused it.',
+          });
+      }
+    } catch (err) {
+      for (const c of changes)
+        failures.push({
+          name: c.name,
+          market: account.label,
+          message: err instanceof Error ? err.message : String(err),
+        });
+    }
+  }
+  broadcastPortfolioChanged();
+  return failures;
 }
 
 /** Delist names. A name that wasn't listed counts as delisted. */

@@ -18,6 +18,7 @@ import {
   fitAmount,
   hasAmbiguousDates,
   looksLikeDomain,
+  nameInCell,
   readBoolean,
   readCurrency,
   readDate,
@@ -31,6 +32,7 @@ import {
   type DateOrder,
   type ImportStatus,
 } from './import-values';
+import { typedSpelling } from './domain-spelling';
 import type { ImportRow } from './ipc';
 import type { NumberFormatId } from './money';
 
@@ -403,6 +405,7 @@ const MERGE_FIELD: Record<string, string> = {
   status: 'status',
   folder: 'folder',
   notes: 'note',
+  spelling: 'capitalization',
   'registration.registrar': 'registrar',
   'registration.registrarLabel': 'registrar',
   'registration.createdDate': 'created date',
@@ -424,6 +427,7 @@ function flatten(row: ImportRow): Flat {
     if (value !== undefined) out[key] = value;
   };
   put('status', row.status);
+  put('spelling', row.spelling);
   put('folder', row.folder);
   put('notes', row.notes);
   for (const [k, v] of Object.entries(row.registration ?? {}))
@@ -449,6 +453,7 @@ function unflatten(line: number, domain: string, flat: Flat): ImportRow {
     return entries.length > 0 ? Object.fromEntries(entries) : undefined;
   };
   if (flat.status) row.status = flat.status as ImportRow['status'];
+  if (flat.spelling) row.spelling = flat.spelling as string;
   if (flat.folder) row.folder = flat.folder as string;
   if (flat.notes) row.notes = flat.notes as string;
   const registration = group('registration');
@@ -555,6 +560,17 @@ export function buildRows(
       });
       continue;
     }
+    // The name as typed, when it has capitals: the Domain cell, or the IDN
+    // cell for a name only Unicode can capitalize. A name in capitals from
+    // end to end (EXAMPLE.COM) is how some registrars export every name,
+    // not a capitalization anyone chose, so it's left out.
+    const spelling = [
+      domainCol !== -1 ? cells[domainCol] : '',
+      idnCol !== -1 ? cells[idnCol] : '',
+    ]
+      .map((cell) => typedSpelling(domain, nameInCell(cell ?? '')))
+      .find((typed) => typed && typed !== typed.toUpperCase());
+    if (spelling) row.spelling = spelling;
     for (const message of [...warnings, ...rowWarnings(row, ctx.today)])
       issues.push({ line, domain, level: 'warning', message });
 

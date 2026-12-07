@@ -35,6 +35,7 @@ export const SPACESHIP_CAPABILITIES: MarketCapabilities = {
   currencies: ['USD'],
   minOffer: true,
   floor: false,
+  displayName: true,
   discount: false,
   // In SellerHub's dashboard; its API has none yet (on Spaceship's roadmap).
   leaseToOwn: false,

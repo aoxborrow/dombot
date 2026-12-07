@@ -108,6 +108,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { StickyNoteIcon } from '../components/icons/StickyNoteIcon';
+import { spelled } from '../lib/spelling';
 
 const DATE_OPTIONS = [7, 14, 30, 90, 180].map((days) => ({
   value: String(days),
@@ -559,7 +560,7 @@ export default function Activity() {
   function dismiss(list: DomainEvent[]): Promise<void> {
     const ids = list.map((e) => e.id);
     const what =
-      list.length === 1 ? toUnicode(list[0].domain) : `${list.length} alerts`;
+      list.length === 1 ? spelled(list[0].domain) : `${list.length} alerts`;
     return setAlertsDismissed(ids, true).then(() => {
       deselect(ids);
       toast.success(`Dismissed ${what}`, {
@@ -634,7 +635,7 @@ export default function Activity() {
       return;
     }
     deselect([e.id]);
-    toast.success(`Recorded the registration of ${toUnicode(e.domain)}`, {
+    toast.success(`Recorded the registration of ${spelled(e.domain)}`, {
       action: { label: 'Undo', onClick: () => void undoRegistrations([e.id]) },
     });
   }
@@ -643,7 +644,7 @@ export default function Activity() {
   function markDropped(list: DomainEvent[], dropped = true): Promise<void> {
     const ids = list.map((e) => e.id);
     const what =
-      list.length === 1 ? toUnicode(list[0].domain) : `${list.length} names`;
+      list.length === 1 ? spelled(list[0].domain) : `${list.length} names`;
     return setDeparturesDropped(ids, dropped).then(() => {
       deselect(ids);
       if (!dropped) return;

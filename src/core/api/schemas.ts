@@ -139,6 +139,7 @@ export const importRow = z
     status: z.enum(['sold', 'ignored']).optional(),
     folder: z.string().trim().min(1).max(100).optional(),
     notes: z.string().max(4000).optional(),
+    spelling: z.string().max(300).optional(),
     registration: z
       .object({
         registrar: z.string().max(40).optional(),
@@ -219,6 +220,19 @@ export const listPriceInput = z
   .strict();
 
 export const listPriceInputs = z.array(listPriceInput).min(1).max(10000);
+
+/** One name's capitalization; null clears it. The service checks the name. */
+export const domainSpellingInput = z
+  .object({
+    domainName: z.string().trim().min(1).max(253),
+    spelling: z.string().max(300).nullable(),
+  })
+  .strict();
+
+export const domainSpellingInputs = z
+  .array(domainSpellingInput)
+  .min(1)
+  .max(10000);
 
 /** A name's note, saved on its own. */
 export const noteText = z.string().max(4000);

@@ -43,6 +43,7 @@ export const DYNADOT_CAPABILITIES: MarketCapabilities = {
   // Sent, never shown back: Dynadot needs one whenever Make Offer is on.
   minOffer: true,
   floor: false,
+  displayName: false,
   discount: false,
   leaseToOwn: false,
   tiers: null,

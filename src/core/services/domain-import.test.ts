@@ -18,6 +18,7 @@ import { recordSync } from './domain-history';
 import { importDomains, planImport } from './domain-import';
 import { getFolders } from './folders';
 import { getImportedDomains } from './imported-domains';
+import { getDomainSpellings, setDomainSpellings } from './domain-spellings';
 import { getManualPrices } from './pricing';
 import { getPurchases, setPurchase, setSale } from './purchases';
 import { getPortfolioPricing } from './registrars';
@@ -50,6 +51,22 @@ const openReviews = () => {
 };
 
 describe('importing domains', () => {
+  it('sets a capitalization the file gives, and leaves yours for a plain name', () => {
+    setDomainSpellings([{ domainName: 'kept.com', spelling: 'Kept.com' }]);
+    const rows = [row('dombot.ai', { spelling: 'DomBot.ai' }), row('kept.com')];
+    expect(planImport(rows).outcomes[0].changes).toContainEqual({
+      field: 'Capitalization',
+      from: null,
+      to: 'DomBot.ai',
+    });
+    const done = apply(rows);
+    expect(done.spelled).toEqual(['dombot.ai']);
+    expect(getDomainSpellings()).toEqual({
+      'dombot.ai': 'DomBot.ai',
+      'kept.com': 'Kept.com',
+    });
+  });
+
   it('adds new names as imported domains, each waiting for review, purchase or not', () => {
     const result = apply([
       row('example.com', {

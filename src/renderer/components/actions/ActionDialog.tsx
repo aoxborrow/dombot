@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { localDay } from '../../../shared/domain-events';
+import { useSpelled } from '../../lib/spelling';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -20,10 +21,11 @@ const NAMES_SHOWN = 3;
 
 /** "example.com", or "12 domains: a.com, b.com, c.com, and 9 more". */
 export function TargetSummary({ names }: { names: string[] }) {
+  const spell = useSpelled();
   if (names.length === 1) {
-    return <span className="font-mono text-foreground">{names[0]}</span>;
+    return <span className="font-mono text-foreground">{spell(names[0])}</span>;
   }
-  const shown = names.slice(0, NAMES_SHOWN);
+  const shown = names.slice(0, NAMES_SHOWN).map(spell);
   const more = names.length - shown.length;
   return (
     <>

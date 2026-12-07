@@ -40,6 +40,7 @@ export const AFTERNIC_CAPABILITIES: MarketCapabilities = {
   currencies: ['USD'],
   minOffer: true,
   floor: true,
+  displayName: true,
   discount: false,
   leaseToOwn: true,
   tiers: null,

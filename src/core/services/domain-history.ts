@@ -19,6 +19,7 @@ import {
 import { assignFolder } from './folders';
 import { setManualPrice } from './pricing';
 import { deleteListPrices } from './list-prices';
+import { deleteDomainSpellings } from './domain-spellings';
 import { removeImportedDomains, takeOverImported } from './imported-domains';
 import { Namespace } from '../storage/namespace';
 
@@ -345,6 +346,7 @@ export function deleteDomains(
     assignFolder(domain, null);
     setManualPrice(domain, null);
     deleteListPrices([domain]);
+    deleteDomainSpellings([domain]);
     removeImportedDomains([domain]);
   }
   return removable.length;

@@ -417,6 +417,8 @@ export function createHttpApi(): DombotApi {
     updateImportedDomain: m('updateImportedDomain'),
     getListPrices: m('getListPrices'),
     setListPrices: m('setListPrices'),
+    getDomainSpellings: m('getDomainSpellings'),
+    setDomainSpellings: m('setDomainSpellings'),
     getMarketCatalog: m('getMarketCatalog'),
     listMarketAccounts: m('listMarketAccounts'),
     connectMarketAccount: m('connectMarketAccount'),

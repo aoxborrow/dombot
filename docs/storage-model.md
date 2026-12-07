@@ -51,6 +51,7 @@ set passed to `EncryptedDocStore`.
 | `folders` (`folders` key)                | `folders`                 |        | folder id                  | folder definitions                                |
 | `pricing-overrides`                      | `domain-prices`           |        | name                       | your manual renewal price, with its currency      |
 | —                                        | `domain-list-prices`      |        | name                       | your BIN price, minimum offer, and floor          |
+| —                                        | `domain-spellings`        |        | name                       | your capitalization of a name (`DomBot.ai`)       |
 | —                                        | `market-accounts`         |        | account id                 | connected market accounts (docs/markets.md)       |
 | —                                        | `market-credentials`      | sealed | account id                 | market API keys                                   |
 | —                                        | `market-listings`         | cache  | account + name             | each market account's listings as last synced     |
@@ -80,6 +81,27 @@ Clear cache wipes every `cache` namespace, `registrar-tld-rates` and
 Folders and price overrides are keyed by name, so they follow a domain when it
 moves between accounts. A name held by two accounts at once (mid-transfer)
 shares one folder and one price.
+
+A record written under any other spelling can't be found by key. A market
+can send a sold name in capitals (`EXAMPLE.COM`), so `market-sales` and
+`domain-events` are written under `toAscii`, and their readers key records an
+older build saved in a market's spelling the same way.
+
+### Capitalization
+
+`domain-spellings` holds how you want a name shown, like `DomBot.ai` for
+`dombot.ai` (`src/shared/domain-spelling.ts`). It only changes how the name
+reads: every key, comparison and registrar call still uses `toAscii`, and the
+plain lowercase spelling is stored as no entry. Only you set it: the row
+menu's Capitalization…, a Domain (or IDN) cell typed with capitals on import
+(a name in capitals end to end, as some registrars export every name, is
+left out), or `domain_capitalization_set`. A registrar's or market's own
+capitals never write here. Saving one sends it as the display name to the
+markets that show buyers one (`displayName` in a market's capabilities:
+Afternic and SellerHub) where they list the name, and every later listing
+write to those markets carries it. Registrars get the name as before. The
+DomBot CSV writes it in `Domain` (`IDN` for an internationalized name), so
+an export imports back with it.
 
 ## Domain events
 
@@ -477,6 +499,8 @@ the bump it would import a newer file "successfully" and silently drop that
 data. The bump makes the older build refuse the file with "made by a newer
 DomBot".
 
+- **v10** adds `domain-spellings`.
+- **v9** adds the market namespaces.
 - **v8** adds `imported-domains`.
 - **v7** stores manual renewal prices with a currency. An older build would
   read the new values as no price, so it must refuse the file. Rule: changing

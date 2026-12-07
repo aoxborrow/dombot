@@ -81,6 +81,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { DomainName } from '../components/domains/DomainName';
 
 // The Sales tab (docs/sales-tab.md): every sale, from every source, one row
 // each; sales under way pin to the top with their next step. The cards above
@@ -472,7 +473,9 @@ export default function Sales() {
       locked: true,
       cell: (r) => (
         <span className="flex items-center justify-between gap-2">
-          <span className="font-mono">{toUnicode(r.name)}</span>
+          <span className="font-mono">
+            <DomainName name={r.name} />
+          </span>
           <RowMenu
             record={r}
             marketName={sourceName(r.source)}

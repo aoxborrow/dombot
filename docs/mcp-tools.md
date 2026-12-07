@@ -150,6 +150,12 @@ portfolio: synced, imported, or with history.
 
 - **`domain_note_set`** — `notes`, replacing the note; `""` deletes it.
   Returns `{ domain, notes }`.
+- **`domain_capitalization_set`** — `capitalization`, the name with the
+  capitals you want (`DomBot.ai` for dombot.ai); `null` or the plain name
+  clears it. Only the capitals can change. Sent as the display name to
+  Afternic and SellerHub where the name is listed; registrars are never
+  changed. Returns `{ domain, capitalization, marketErrors }`. `domain_get`
+  reports it as `capitalization`.
 - **`domain_asking_price_set`** — `amount?` (BIN), `minOffer?`, `floor?`,
   `currency?`. Replaces the asking price: what's left out is cleared, and all
   three left out removes it. `currency` is required unless clearing. Returns

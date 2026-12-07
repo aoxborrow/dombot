@@ -38,6 +38,19 @@ const mapped = (r: ReturnType<typeof run>) =>
   );
 
 describe('reading a file', () => {
+  it('keeps a name typed with capitals as its capitalization', () => {
+    const r = run(
+      'Domain\nDomBot.ai\nplain.com\nhttps://Shout.COM/\nLOUD.COM\n',
+    );
+    expect(r.rows.map((x) => [x.domain, x.spelling])).toEqual([
+      ['dombot.ai', 'DomBot.ai'],
+      ['plain.com', undefined],
+      ['shout.com', 'Shout.COM'],
+      // How some registrars export every name: not a capitalization.
+      ['loud.com', undefined],
+    ]);
+  });
+
   it('reads a DomBot export back in full', () => {
     const r = run(
       [
@@ -350,6 +363,8 @@ describe('rows', () => {
       {
         line: 2,
         domain: 'example.com',
+        // The second row typed it with capitals.
+        spelling: 'EXAMPLE.com',
         notes: 'second',
         purchase: { date: '2020-01-01', amount: '100.00', currency: 'USD' },
         sale: { date: '2024-05-01', amount: '900.00', currency: 'USD' },
