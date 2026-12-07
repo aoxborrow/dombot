@@ -4,6 +4,13 @@ import { create } from 'zustand';
 import { ExchangeRates } from '../../shared/exchange-rates';
 import { DETAIL_PACE, DetailLane } from '../lib/detail-lane';
 import { isRateLimitMessage } from '../../shared/rate-limit';
+import {
+  acceptsBulkSnapshot,
+  applyBulkSnapshot,
+  countSingleMutation,
+  mergeResult,
+  withKnownBulkTargets,
+} from './bulk-state';
 import type {
   ImportedDomain,
   ImportedDomainFields,
@@ -196,9 +203,9 @@ interface AppState {
    * that backs the Nameservers filter. */
   loadAllDetail: (domains: Domain[]) => Promise<void>;
 
-  // Per-domain writes currently in flight, keyed `${registrar}:${domainName}`,
-  // so a toggled cell can disable itself until the round trip settles.
+  // A row is busy while its account and domain have single or bulk work pending.
   mutating: Record<string, boolean>;
+  singleMutations: Record<string, number>;
   /**
    * Apply one domain operation at its registrar (see shared/ipc `DomainOp`).
    * With `optimistic`, the merged row reflects those fields immediately and
@@ -358,11 +365,14 @@ interface AppState {
   startBulk: (targets: DomainTarget[], op: DomainOp) => Promise<BulkJob>;
   cancelBulk: () => Promise<void>;
   /** Re-read the current/last job from main (launch, or after navigating). */
-  attachBulk: () => Promise<void>;
+  /** `live`: called for a progress or completion event of a running job. */
+  attachBulk: (live?: boolean) => Promise<void>;
   /** Event handlers wired once in App: overlay each item's patch on its row. */
   applyBulkProgress: (p: BulkProgress) => void;
   applyBulkFinished: (job: BulkJob) => void;
 }
+
+let bulkProgressRefresh: Promise<void> | undefined;
 
 /** Global renderer store. Kept intentionally small — grow it as needed. */
 export const useAppStore = create<AppState>((set, get) => ({
@@ -608,6 +618,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   enriched: {},
   enriching: {},
   mutating: {},
+  singleMutations: {},
   applyDomainOp: async (target, op, optimistic) => {
     const key = domainKey(target);
     const state = get();
@@ -627,7 +638,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
 
     if (optimistic) overlay(optimistic);
-    set((s) => ({ mutating: { ...s.mutating, [key]: true } }));
+    set((s) => countSingleMutation(s, key, 1));
     try {
       const result = await window.api.applyDomainOp(target, op);
       if (result.status === 'ok') {
@@ -644,11 +655,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         message: err instanceof Error ? err.message : String(err),
       };
     } finally {
-      set((s) => {
-        const mutating = { ...s.mutating };
-        delete mutating[key];
-        return { mutating };
-      });
+      set((s) => countSingleMutation(s, key, -1));
     }
   },
   transfersOut: {},
@@ -1074,11 +1081,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   bulk: null,
   startBulk: async (targets, op) => {
+    const observed = get().bulk;
     const job = await window.api.startBulk(targets, op);
     set((state) => {
-      const mutating = { ...state.mutating };
-      for (const t of targets) mutating[domainKey(t)] = true;
-      return { bulk: job, mutating };
+      const current = state.bulk;
+      if (acceptsBulkSnapshot(observed, current, job)) {
+        return applyBulkSnapshot(state, withKnownBulkTargets(job, targets));
+      }
+      // A newer snapshot from an older host may still need the start targets.
+      if (current?.id === job.id && !current.outstandingTargets) {
+        return applyBulkSnapshot(state, withKnownBulkTargets(current, targets));
+      }
+      return state;
     });
     return job;
   },
@@ -1086,56 +1100,66 @@ export const useAppStore = create<AppState>((set, get) => ({
     const job = get().bulk;
     if (job && job.status === 'running') await window.api.cancelBulk(job.id);
   },
-  attachBulk: async () => {
+  attachBulk: async (live = false) => {
+    const observed = get().bulk;
     const job = await window.api.getBulkJob();
-    set((state) => {
-      // Rows a still-running job hasn't reached yet read as mutating.
-      if (!job || job.status !== 'running') return { bulk: job };
-      const mutating = { ...state.mutating };
-      const done = new Set(job.results.map((r) => domainKey(r.target)));
-      for (const d of state.portfolio) {
-        const key = domainKey(d);
-        if (!done.has(key)) mutating[key] = true;
-      }
-      return { bulk: job, mutating };
-    });
+    set((state) =>
+      acceptsBulkSnapshot(observed, state.bulk, job)
+        ? applyBulkSnapshot(state, job, live)
+        : state,
+    );
   },
-  applyBulkProgress: ({ jobId, result }) =>
+  applyBulkProgress: ({ jobId, done, result }) => {
+    let needsSnapshot = false;
     set((state) => {
-      const key = domainKey(result.target);
-      const mutating = { ...state.mutating };
-      delete mutating[key];
-      const next: Partial<AppState> = { mutating };
-      if (result.status === 'ok' && result.patch) {
-        const base =
-          state.enriched[key] ??
-          state.portfolio.find((d) => domainKey(d) === key);
-        if (base) {
-          next.enriched = {
-            ...state.enriched,
-            [key]: { ...base, ...result.patch },
-          };
-        }
+      const current = state.bulk;
+      if (current?.id === jobId && current.status !== 'running') return state;
+      if (current?.id !== jobId || done > current.results.length + 1) {
+        needsSnapshot = true;
+        return state;
       }
-      if (state.bulk && state.bulk.id === jobId) {
-        const counts = { ...state.bulk.counts };
-        counts[result.status] += 1;
-        next.bulk = {
-          ...state.bulk,
-          results: [...state.bulk.results, result],
-          counts,
-        };
+      if (done <= current.results.length) {
+        // Already recorded, maybe from a redacted snapshot: keep its counts
+        // and patch, but take an auth code this event carries.
+        const held = current.results[done - 1];
+        const merged = held && mergeResult(held, result);
+        if (!merged || merged === held) return state;
+        const results = [...current.results];
+        results[done - 1] = merged;
+        return { bulk: { ...current, results } };
       }
-      return next;
-    }),
+      const counts = { ...current.counts };
+      counts[result.status] = (counts[result.status] ?? 0) + 1;
+      return applyBulkSnapshot(state, {
+        ...current,
+        counts,
+        results: [...current.results, result],
+        outstandingTargets: undefined,
+      });
+    });
+    if (needsSnapshot && !bulkProgressRefresh) {
+      bulkProgressRefresh = get()
+        .attachBulk(true)
+        .catch(() => {
+          // A later progress or completion event can reconcile.
+        })
+        .finally(() => {
+          bulkProgressRefresh = undefined;
+        });
+    }
+  },
   applyBulkFinished: (job) =>
     set((state) => {
-      // Anything still marked from this job (cancelled before it ran) clears.
-      const mutating = { ...state.mutating };
-      for (const r of job.results) {
-        delete mutating[domainKey(r.target)];
-      }
-      return { bulk: job, mutating };
+      const current = state.bulk;
+      if (
+        current &&
+        current.id !== job.id &&
+        job.startedAt <= current.startedAt
+      )
+        return state;
+      return acceptsBulkSnapshot(current, current, job)
+        ? applyBulkSnapshot(state, job, true)
+        : state;
     }),
   rememberNameservers: async (nameservers) => {
     const key = (set: string[]) => [...set].sort().join('\n');

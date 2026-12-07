@@ -192,6 +192,8 @@ function snapshot(j: StoredJob | null): BulkJob | null {
     op: j.op,
     status: j.status,
     total: j.total,
+    outstandingTargets:
+      j.status === 'running' ? [...j.inFlight, ...j.pending] : [],
     results: [...j.results],
     counts: { ...j.counts },
     startedAt: j.startedAt,
@@ -255,7 +257,10 @@ export function cancelBulk(jobId?: string): void {
 }
 
 function record(j: StoredJob, result: DomainOpResult): void {
-  j.inFlight = j.inFlight.filter((t) => !sameTarget(t, result.target));
+  const index = j.inFlight.findIndex((t) => sameTarget(t, result.target));
+  if (index !== -1) {
+    j.inFlight = [...j.inFlight.slice(0, index), ...j.inFlight.slice(index + 1)];
+  }
   j.results.push(result);
   // `?? 0`: a job persisted by an older build has no slot for newer statuses.
   j.counts[result.status] = (j.counts[result.status] ?? 0) + 1;
