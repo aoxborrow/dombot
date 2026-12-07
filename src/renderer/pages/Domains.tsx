@@ -1950,18 +1950,25 @@ export default function Domains() {
 
   // Listings shows the names for sale: the Markets filter's Active, on and
   // visible so it can be changed (Not listed, Pending, …). Leaving clears
-  // it, so Owned is every name again. Driven by the view itself, so the
-  // logo and the Domains tab (both plain links to /) leave it the same way.
-  const prevView = useRef(view);
+  // it, so Owned is every name again. Driven by the URL's view, so the
+  // logo and the Domains tab (both plain links to /) leave it the same way,
+  // and market accounts loading after a ?view=listings link (which flips the
+  // shown view) keep the Status the link picked.
+  const urlView: DomainsView = archiveView
+    ? 'archive'
+    : params.get('view') === 'listings'
+      ? 'listings'
+      : 'owned';
+  const prevView = useRef(urlView);
   useEffect(() => {
     const from = prevView.current;
-    if (from === view) return;
-    prevView.current = view;
+    if (from === urlView) return;
+    prevView.current = urlView;
     setMarketsFilter((f) => ({
       ...f,
-      states: marketStatesForView(from, view, f.states),
+      states: marketStatesForView(from, urlView, f.states),
     }));
-  }, [view]);
+  }, [urlView]);
 
   function setListView(next: DomainsView) {
     // The filters every view has stay: a folder's Owned names, then its
