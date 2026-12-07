@@ -2656,6 +2656,8 @@ export default function Domains() {
       </div>
 
       <DataTable
+        // A fresh table each view, so no row of the last one stays (#290).
+        key={view}
         className="mt-[13px]"
         // The bulk actions float over the table once rows are selected (or
         // a bulk job's progress, while one runs).

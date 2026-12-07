@@ -278,9 +278,13 @@ export function archiveRows(
   registrars: RegistrarMeta[] | null,
 ): Domain[] {
   const held = new Set(live.map((d) => toAscii(d.domainName)));
+  // One row a name: two would share a table key (#290).
+  const added = new Set<string>();
   const rows: Domain[] = [];
-  for (const [name, o] of ownership) {
-    if (!(o.removal || o.sale) || held.has(name)) continue;
+  for (const [key, o] of ownership) {
+    const name = toAscii(key);
+    if (!(o.removal || o.sale) || held.has(name) || added.has(name)) continue;
+    added.add(name);
     const meta = registrars?.find(
       (r) => (r.accountId ?? r.name) === o.lastAccountId,
     );

@@ -347,6 +347,33 @@ describe('archiveRows', () => {
       }),
     ]);
   });
+
+  // #290: a sale an older build saved as EXAMPLE.COM beside its removal as
+  // example.com gave two rows with one table key, and React left one of them
+  // on Owned after Archive.
+  it('adds one row a name, whatever spelling its events were saved in', () => {
+    const events = [
+      event({ domain: 'EXAMPLE.COM', type: 'sold', source: 'user' }),
+      event({ domain: 'example.com', type: 'removed', accountId: 'pb-1' }),
+    ];
+    const rows = archiveRows(ownershipByDomain(events), [held], registrars);
+    expect(rows.map((d) => d.domainName)).toEqual(['example.com']);
+  });
+
+  it('adds one row a name from a map keyed in more than one spelling', () => {
+    const [o] = ownershipByDomain([
+      event({ domain: 'example.com', type: 'sold', source: 'user' }),
+    ]).values();
+    const ownership = new Map([
+      ['EXAMPLE.COM', o],
+      ['example.com', o],
+    ]);
+    expect(archiveRows(ownership, [], null)).toHaveLength(1);
+    // Still held under another spelling: no row.
+    expect(
+      archiveRows(ownership, [{ domainName: 'Example.com' } as Domain], null),
+    ).toEqual([]);
+  });
 });
 
 describe('ownedAndRenewing', () => {

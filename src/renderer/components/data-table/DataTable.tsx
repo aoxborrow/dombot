@@ -15,7 +15,7 @@ import {
   usePreferences,
   type Preferences,
 } from '../../lib/preferences';
-import { paginate, rangeKeys, type SortDir } from './table-state';
+import { paginate, rangeKeys, uniqueKeys, type SortDir } from './table-state';
 import { applyColumnLayout, type ColumnLayout } from './column-layout';
 import { ColumnPicker } from './ColumnPicker';
 import { cn } from '@/lib/utils';
@@ -149,6 +149,7 @@ export function DataTable<T>({
     end,
   } = paginate(rows.length, page, pageSize);
   const visible = rows.slice(start, end);
+  const reactKeys = uniqueKeys(visible.map(rowKey));
 
   // Header checkbox reflects every row (across pages): checked when all are
   // selected, indeterminate when only some are.
@@ -294,12 +295,12 @@ export function DataTable<T>({
                 : '[&_tr:last-child]:border-b-0',
             )}
           >
-            {visible.map((row) => {
+            {visible.map((row, i) => {
               const key = rowKey(row);
               const isSelected = !!selection?.selected.has(key);
               return (
                 <TableRow
-                  key={key}
+                  key={reactKeys[i]}
                   // `group/row` lets a cell reveal controls on row hover.
                   className={cn(
                     'group/row',
