@@ -2,7 +2,11 @@ import { selectDisplayedDetail } from '../store/portfolio-optimism';
 import { accountNumber, accountTitle } from '../../shared/account-label';
 import { syncProblems } from '../lib/activity';
 import { multiAccountRegistrars } from '../lib/registrar-accounts';
-import { parseDomainsLink } from '../lib/domains-link';
+import {
+  LISTINGS_STATES,
+  marketStatesForView,
+  parseDomainsLink,
+} from '../lib/domains-link';
 import {
   importedRegistrarName,
   registrarFilterOptions,
@@ -1392,7 +1396,12 @@ export default function Domains() {
     () => ({
       ...NO_MARKETS_FILTER,
       markets: linked.markets ?? [],
-      states: linked.states ?? [],
+      // Listings opens on its listed names unless the link picks a Status.
+      states: linked.states?.length
+        ? linked.states
+        : linked.view === 'listings'
+          ? [...LISTINGS_STATES]
+          : [],
       comparisons: linked.comparisons ?? [],
     }),
   );
@@ -1948,6 +1957,28 @@ export default function Domains() {
     setSortKey(useDefault ? fallback.sortKey : 'domainName');
     setSortDir(useDefault ? fallback.sortDir : 'asc');
   }, [shownColumnKeys, sortKey]);
+
+  // Listings shows the names for sale: the Markets filter's Active, on and
+  // visible so it can be changed (Not listed, Pending, …). Leaving clears
+  // it, so Owned is every name again. Driven by the URL's view, so the
+  // logo and the Domains tab (both plain links to /) leave it the same way,
+  // and market accounts loading after a ?view=listings link (which flips the
+  // shown view) keep the Status the link picked.
+  const urlView: DomainsView = archiveView
+    ? 'archive'
+    : params.get('view') === 'listings'
+      ? 'listings'
+      : 'owned';
+  const prevView = useRef(urlView);
+  useEffect(() => {
+    const from = prevView.current;
+    if (from === urlView) return;
+    prevView.current = urlView;
+    setMarketsFilter((f) => ({
+      ...f,
+      states: marketStatesForView(from, urlView, f.states),
+    }));
+  }, [urlView]);
 
   function setListView(next: DomainsView) {
     // The filters every view has stay: a folder's Owned names, then its
@@ -2574,6 +2605,7 @@ export default function Domains() {
             rows={filtered}
             listings={marketListings}
             markets={marketsOn ? cardMarkets : []}
+            states={marketsFilter.states}
             listPrices={listPrices}
             traffic={marketTraffic.domains}
             expiresWithin={expiresWithin}

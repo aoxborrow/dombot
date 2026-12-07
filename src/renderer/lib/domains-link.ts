@@ -58,3 +58,23 @@ export function parseDomainsLink(params: URLSearchParams): DomainsLink {
     asking: list('asking', ASKING),
   };
 }
+
+/** What Listings opens on: the Markets filter's Active, the names for sale
+ * (the count on its tab, and what the Listed card picks). */
+export const LISTINGS_STATES: readonly MarketStateChoice[] = ['active'];
+
+/**
+ * The Markets filter's Status after switching views (#289). Opening Listings
+ * turns on Active, so its rows are its count; leaving it clears the Status
+ * so Owned and Archive show every name again. Other switches keep it.
+ */
+export function marketStatesForView(
+  from: 'owned' | 'listings' | 'archive',
+  to: 'owned' | 'listings' | 'archive',
+  states: readonly MarketStateChoice[],
+): MarketStateChoice[] {
+  if (to === 'listings')
+    return from === 'listings' ? [...states] : [...LISTINGS_STATES];
+  if (from === 'listings') return [];
+  return [...states];
+}

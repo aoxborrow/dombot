@@ -217,3 +217,77 @@ describe('Total BIN', () => {
     ).toEqual({ sum: 500, count: 1, leftOut: 0 });
   });
 });
+
+describe('DomainsCards, Listings', () => {
+  const listing = (
+    market: MarketListing['market'],
+    price: string,
+    status: MarketListing['status'],
+  ): MarketListing =>
+    ({
+      market,
+      accountId: market,
+      name: 'a.com',
+      displayName: null,
+      status,
+      statusRaw: status,
+      forSale: true,
+      price,
+      buyNow: true,
+      minOffer: null,
+      floor: null,
+      discount: null,
+      currency: 'USD',
+      leaseToOwn: null,
+      tier: null,
+      listedAt: null,
+      updatedAt: null,
+    }) as MarketListing;
+
+  function discrepancies(states: ('active' | 'none')[]) {
+    const html = renderToStaticMarkup(
+      createElement(DomainsCards, {
+        view: 'listings',
+        rows: [row('a.com')],
+        // Live at your price on Afternic; a different price on an inactive
+        // Atom listing.
+        listings: {
+          'a.com': [
+            listing('afternic', '1000', 'active'),
+            listing('atom', '2000', 'inactive'),
+          ],
+        },
+        markets: ['afternic', 'atom'],
+        states,
+        listPrices: { 'a.com': { amount: '1000', currency: 'USD' } as never },
+        traffic: {},
+        expiresWithin: () => false,
+        archiveLabelOf: () => null,
+        pricing: {},
+        currency: 'USD',
+        numberFormat: 'us',
+        fx: new ExchangeRates(),
+        actions: {
+          onExpiring: noop,
+          onAutoRenew: noop,
+          onMarketStates: noop,
+          onPriceComparisons: noop,
+          onListings: noop,
+          onArchiveStatus: noop,
+        },
+      }),
+    );
+    const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    return text.match(/Discrepancies (\d+)/)?.[1];
+  }
+
+  it('compares every listing with no Status picked', () => {
+    expect(discrepancies([])).toBe('1');
+  });
+
+  it('compares only the listings in the Status, as clicking it filters', () => {
+    expect(discrepancies(['active'])).toBe('0');
+    // Not listed has no listings to compare: every one counts again.
+    expect(discrepancies(['none'])).toBe('1');
+  });
+});
