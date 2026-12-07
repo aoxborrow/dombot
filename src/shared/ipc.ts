@@ -27,6 +27,7 @@ import type {
   MarketListing,
   MarketListingChange,
   MarketSale,
+  ListingTrafficHistory,
   MarketTraffic,
   MarketWriteResult,
 } from './markets';
@@ -232,6 +233,7 @@ export const IpcChannels = {
   getMarketListings: 'markets:listings',
   getMarketSales: 'markets:sales',
   getMarketTraffic: 'markets:traffic',
+  getListingTrafficHistory: 'markets:listingTrafficHistory',
   writeMarketListings: 'markets:writeListings',
   pushMarketPrices: 'markets:pushPrices',
   deleteMarketListings: 'markets:deleteListings',
@@ -1299,6 +1301,7 @@ export interface DombotApi {
   getMarketSales: () => Promise<MarketSale[]>;
   /** Account views and leads by day, and each listed name's totals. */
   getMarketTraffic: () => Promise<MarketTraffic>;
+  getListingTrafficHistory: (names: string[]) => Promise<ListingTrafficHistory>;
   /** List or update names on a market account; only the fields given change. */
   writeMarketListings: (
     accountId: string,

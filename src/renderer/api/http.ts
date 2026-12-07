@@ -431,6 +431,7 @@ export function createHttpApi(): DombotApi {
     getMarketListings: m('getMarketListings'),
     getMarketSales: m('getMarketSales'),
     getMarketTraffic: m('getMarketTraffic'),
+    getListingTrafficHistory: m('getListingTrafficHistory'),
     writeMarketListings: m('writeMarketListings'),
     pushMarketPrices: m('pushMarketPrices'),
     startMarketBulk: m('startMarketBulk'),

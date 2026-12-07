@@ -31,6 +31,7 @@ import { autoRenewChoice } from '../../lib/auto-renew';
 import { compactMoney, summarize } from '../../lib/renewals';
 import { formatMoneyNumber, type NumberFormatId } from '../../../shared/money';
 import { StatCard, StatCardRow } from '../StatCard';
+import { ListingTrafficHistoryDialog } from './ListingTrafficHistoryDialog';
 import { TagOffIcon } from '../icons/TagOffIcon';
 
 // The cards above the Domains table (docs/markets.md, "Domains table and
@@ -137,7 +138,7 @@ export function DomainsCards({
       let listedPriced = 0;
       let views = 0;
       let leads = 0;
-      let withTraffic = 0;
+      const countedTraffic = new Set<string>();
       for (const d of rows) {
         const states = statesOf(d);
         const key = toAscii(d.domainName);
@@ -146,8 +147,8 @@ export function DomainsCards({
           if (listPrices[key]?.amount != null) listedPriced += 1;
         }
         const tr = traffic[key];
-        if (tr) {
-          withTraffic += 1;
+        if (tr && !countedTraffic.has(key)) {
+          countedTraffic.add(key);
           views += tr.views30;
           leads += tr.leads30;
         }
@@ -178,7 +179,7 @@ export function DomainsCards({
         listedPriced,
         views,
         leads,
-        withTraffic,
+        withTraffic: countedTraffic.size > 0,
       };
     }
     let expiring = 0;
@@ -296,7 +297,14 @@ export function DomainsCards({
   }
   if (cards.view === 'listings') {
     return (
-      <StatCardRow>
+      <StatCardRow
+        note={
+          <>
+            Totals for the filtered data below.{' '}
+            <ListingTrafficHistoryDialog rows={rows} />
+          </>
+        }
+      >
         <StatCard
           size="sm"
           icon={Tag}

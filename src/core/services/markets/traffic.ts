@@ -1,6 +1,7 @@
 import {
   searchesOf,
   type DomainTrafficTotals,
+  type ListingTrafficHistory,
   type MarketId,
   type MarketListing,
   type MarketStatsDay,
@@ -214,6 +215,37 @@ export function trafficTotals(
     out.set(name, total);
   }
   return out;
+}
+
+/** Group stored traffic for the selected names across enabled accounts. */
+export function listingTrafficHistory(
+  accountIds: ReadonlySet<string>,
+  names: ReadonlySet<string>,
+  today: string = localDay(),
+): ListingTrafficHistory {
+  const days = new Map<string, ListingTrafficHistory['days'][number]>();
+  const since = dayBefore(today, 364);
+  if (names.size === 0) return { through: today, days: [] };
+  for (const [key, record] of Object.entries(traffic.all())) {
+    const split = key.indexOf(':');
+    if (
+      !accountIds.has(key.slice(0, split)) ||
+      !names.has(key.slice(split + 1))
+    )
+      continue;
+    for (const [date, [views, leads]] of Object.entries(record.days)) {
+      if (date < since || date > today || (!views && !leads)) continue;
+      const day = days.get(date);
+      if (day) {
+        day.views += views;
+        day.leads += leads;
+      } else days.set(date, { date, views, leads });
+    }
+  }
+  return {
+    through: today,
+    days: [...days.values()].sort((a, b) => b.date.localeCompare(a.date)),
+  };
 }
 
 /** A name's search snapshots, oldest first. */

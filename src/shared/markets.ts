@@ -500,6 +500,13 @@ export interface MarketTraffic {
   byMarket: Partial<Record<MarketId, Record<string, DomainTrafficTotals>>>;
 }
 
+export interface ListingTrafficHistory {
+  /** Reporting day used by the traffic totals. */
+  through: string;
+  /** Recorded dates with activity, newest first. */
+  days: { date: string; views: number; leads: number }[];
+}
+
 export interface DomainTrafficTotals {
   views30: number;
   leads30: number;
