@@ -20,6 +20,29 @@ beforeEach(async () => {
 });
 
 describe('purchases', () => {
+  it('finds a sale an older build saved in the market’s capitals', async () => {
+    const raw = {
+      ...newEvent({
+        domain: 'shout.com',
+        type: 'sold',
+        source: 'sync',
+        date: '2026-10-08',
+        amount: '499.00',
+        currency: 'USD',
+      }),
+      domain: 'SHOUT.COM',
+    };
+    store = new MemoryDocStore();
+    await store.put('domain-events', raw.id, raw);
+    configureStore(store);
+    await hydrateStores();
+    expect(listEvents().map((e) => e.domain)).toEqual(['shout.com']);
+    expect(getPurchases()['shout.com']).toMatchObject({
+      saleDate: '2026-10-08',
+      saleAmount: '499.00',
+    });
+  });
+
   it('stores fees on a sale, keeps them on an edit without them, and edits an earlier sale by id', () => {
     const base = { domainName: 'a.com', notes: '', currency: 'USD' };
     setSale({

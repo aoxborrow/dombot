@@ -75,7 +75,9 @@ export function ownershipByDomain(
   const out = new Map<string, Ownership>();
   const sorted = [...events].sort((a, b) => a.id.localeCompare(b.id));
   for (const e of sorted) {
-    const o: Ownership = out.get(e.domain) ?? noOwnership();
+    // By key, whatever spelling an older build saved the event under.
+    const name = toAscii(e.domain);
+    const o: Ownership = out.get(name) ?? noOwnership();
     const account = e.toAccountId ?? e.accountId ?? null;
     if (account) o.lastAccountId = account;
     if (e.type === DomainEventType.Sold) {
@@ -90,7 +92,7 @@ export function ownershipByDomain(
       Object.assign(o, { sale: null, removal: null });
     }
     // Purchases, registrations, and renewals don't change ownership.
-    out.set(e.domain, o);
+    out.set(name, o);
   }
   const arrived = new Map<string, string>();
   for (const e of events) {
@@ -99,9 +101,9 @@ export function ownershipByDomain(
       (e.type === DomainEventType.Added ||
         e.type === DomainEventType.Registered ||
         e.type === DomainEventType.Purchased) &&
-      e.date > (arrived.get(e.domain) ?? '')
+      e.date > (arrived.get(toAscii(e.domain)) ?? '')
     )
-      arrived.set(e.domain, e.date);
+      arrived.set(toAscii(e.domain), e.date);
   }
   for (const m of marketSales) {
     if (m.status !== 'in_progress' && m.status !== 'unknown') continue;

@@ -4,6 +4,7 @@ import {
   DomainEventType,
   type DomainEvent,
 } from '../../../shared/domain-events';
+import { toAscii } from '../../../shared/domain-name';
 import type { MarketSale } from '../../../shared/markets';
 import { parseCanonicalAmount } from '../../../shared/money';
 import { isOpenAlert, resolvedIds } from '../../../shared/sync-diff';
@@ -69,7 +70,7 @@ export interface SaleEventsResult {
  * registrar account reports now; `today` is YYYY-MM-DD.
  */
 export function recordSaleEvents(
-  sales: readonly MarketSale[],
+  read: readonly MarketSale[],
   held: ReadonlySet<string>,
   today: string,
   options: {
@@ -81,6 +82,9 @@ export function recordSaleEvents(
   } = {},
 ): SaleEventsResult {
   const now = options.now ?? Date.now();
+  // By the name's key: a market may send it in capitals (EXAMPLE.COM), and
+  // a sold event under that spelling is one nothing could find.
+  const sales = read.map((s) => ({ ...s, name: toAscii(s.name) }));
   const result: SaleEventsResult = { written: 0, linked: 0, skipped: 0 };
   if (options.liveAccounts) {
     result.linked += relinkOrphans(sales, options.liveAccounts, now);

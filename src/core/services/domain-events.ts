@@ -29,9 +29,21 @@ const notes = new Namespace<DomainNote>(NOTES_NAMESPACE);
 
 // ── events ──────────────────────────────────────────────────────────────────
 
+/**
+ * An event under its name's key. A name is always written as `toAscii`, but
+ * an older build saved a market sale in the market's spelling
+ * (`EXAMPLE.COM`), which nothing that looks names up by key could find.
+ */
+function keyed(e: DomainEvent): DomainEvent {
+  const domain = toAscii(e.domain);
+  return domain === e.domain ? e : { ...e, domain };
+}
+
 /** Every event, oldest first. */
 export function listEvents(): DomainEvent[] {
-  return Object.values(events.all()).sort((a, b) => a.id.localeCompare(b.id));
+  return Object.values(events.all())
+    .map(keyed)
+    .sort((a, b) => a.id.localeCompare(b.id));
 }
 
 /** One name's events, oldest first. */
@@ -41,7 +53,8 @@ export function eventsFor(domain: string): DomainEvent[] {
 }
 
 export function getEvent(id: string): DomainEvent | undefined {
-  return events.get(id);
+  const e = events.get(id);
+  return e && keyed(e);
 }
 
 /** A new event with its id and timestamps filled in (not yet saved). */
@@ -49,12 +62,18 @@ export function newEvent(
   fields: Omit<DomainEvent, 'id' | 'createdAt' | 'updatedAt'>,
   now: number = Date.now(),
 ): DomainEvent {
-  return { ...fields, id: newEventId(now), createdAt: now, updatedAt: null };
+  return {
+    ...fields,
+    domain: toAscii(fields.domain),
+    id: newEventId(now),
+    createdAt: now,
+    updatedAt: null,
+  };
 }
 
-/** Saves events in one store write. */
+/** Saves events in one store write, each under its name's key. */
 export function putEvents(list: DomainEvent[]): void {
-  void events.setMany(list.map((e) => [e.id, e]));
+  void events.setMany(list.map((e) => [e.id, keyed(e)]));
 }
 
 /** Deletes an event and any notes attached to it. */
