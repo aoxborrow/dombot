@@ -1,3 +1,4 @@
+import { selectDisplayedDetail } from '../store/portfolio-optimism';
 import { accountNumber, accountTitle } from '../../shared/account-label';
 import { syncProblems } from '../lib/activity';
 import { multiAccountRegistrars } from '../lib/registrar-accounts';
@@ -966,7 +967,6 @@ export default function Domains() {
     refreshTick,
     registrars,
     loadRegistrars,
-    enriched,
     enriching,
     enrichVisible,
     loadAllDetail,
@@ -990,6 +990,7 @@ export default function Domains() {
     registrationLookups,
     loadRegistrationLookups,
   } = useAppStore();
+  const enriched = useAppStore(selectDisplayedDetail);
 
   // Market columns, the Listings view and the Markets filter only appear once
   // a market account is connected.

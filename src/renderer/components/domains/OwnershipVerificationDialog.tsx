@@ -1,3 +1,4 @@
+import { selectDisplayedDetail } from '../../store/portfolio-optimism';
 import { useMemo, useState, type ReactNode } from 'react';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { domainKey } from '../../../shared/account-key';
@@ -129,7 +130,7 @@ export function VerificationTxtDialog({
 }) {
   const accounts = txtAccounts(useAppStore((s) => s.marketAccounts) ?? []);
   const registrars = useAppStore((s) => s.registrars);
-  const enriched = useAppStore((s) => s.enriched);
+  const enriched = useAppStore(selectDisplayedDetail);
   const bulk = useAppStore((s) => s.bulk);
   const startBulk = useAppStore((s) => s.startBulk);
   const [ticked, onTick] = useTicks(() => accounts.map((a) => a.id));

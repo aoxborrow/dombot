@@ -1,5 +1,11 @@
 import { domainKey } from '../../shared/account-key';
 import { toAscii } from '../../shared/domain-name';
+import {
+  findPortfolioRow,
+  stagePortfolioPatch,
+  settlePortfolioPatch,
+  type PortfolioDetailState,
+} from './portfolio-optimism';
 import { create } from 'zustand';
 import { ExchangeRates } from '../../shared/exchange-rates';
 import { DETAIL_PACE, DetailLane } from '../lib/detail-lane';
@@ -186,6 +192,7 @@ interface AppState {
   // Some registrars' list endpoints omit these; we fetch full detail only for
   // on-screen rows that the list left without nameservers. See `enrichVisible`.
   enriched: Record<string, Domain>;
+  optimisticDetail: PortfolioDetailState['optimisticDetail'];
   /** Domains whose detail fetch is currently in flight (for per-cell loading). */
   enriching: Record<string, boolean>;
   /** Fetch detail for on-screen rows. `force` re-fetches even cached rows and
@@ -375,6 +382,8 @@ interface AppState {
 let bulkProgressRefresh: Promise<void> | undefined;
 
 /** Global renderer store. Kept intentionally small — grow it as needed. */
+let domainWriteOrder = 0;
+
 export const useAppStore = create<AppState>((set, get) => ({
   appInfo: null,
   mcpInfo: null,
@@ -619,43 +628,33 @@ export const useAppStore = create<AppState>((set, get) => ({
   enriching: {},
   mutating: {},
   singleMutations: {},
+  optimisticDetail: {},
   applyDomainOp: async (target, op, optimistic) => {
     const key = domainKey(target);
-    const state = get();
-    // Base to merge onto: the already-enriched full domain if present, else the
-    // portfolio summary. Absent (a domain not in view) → no row to update, but
-    // the op still runs.
-    const base =
-      state.enriched[key] ?? state.portfolio.find((d) => domainKey(d) === key);
-    const overlay = (patch: Partial<Domain>) =>
-      set((s) => {
-        const current = s.enriched[key] ?? base;
-        if (!current) return {};
-        return { enriched: { ...s.enriched, [key]: { ...current, ...patch } } };
-      });
-    const rollback = () => {
-      if (base) set((s) => ({ enriched: { ...s.enriched, [key]: base } }));
-    };
-
-    if (optimistic) overlay(optimistic);
-    set((s) => countSingleMutation(s, key, 1));
+    const order = ++domainWriteOrder;
+    const startedWithRow = Boolean(findPortfolioRow(get(), key));
+    set((state) => ({
+      ...countSingleMutation(state, key, 1),
+      ...(startedWithRow &&
+        optimistic && {
+          optimisticDetail: stagePortfolioPatch(state, key, order, optimistic),
+        }),
+    }));
+    let result: DomainOpResult | undefined;
     try {
-      const result = await window.api.applyDomainOp(target, op);
-      if (result.status === 'ok') {
-        if (result.patch) overlay(result.patch);
-      } else if (optimistic) {
-        rollback();
-      }
+      result = await window.api.applyDomainOp(target, op);
       return result;
     } catch (err) {
-      if (optimistic) rollback();
       return {
         target,
         status: 'failed',
         message: err instanceof Error ? err.message : String(err),
       };
     } finally {
-      set((s) => countSingleMutation(s, key, -1));
+      set((state) => ({
+        ...countSingleMutation(state, key, -1),
+        ...settlePortfolioPatch(state, key, order, startedWithRow, result),
+      }));
     }
   },
   transfersOut: {},
