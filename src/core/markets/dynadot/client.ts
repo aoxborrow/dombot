@@ -470,9 +470,10 @@ export class DynadotClient {
     const endpoint = pathAndQuery.split('?')[0];
     // The answer is read inside the turn: the key's next request, the
     // registrar side's included, waits for this one to finish.
-    const { response, raw, started } = await this.limiter.run(async () => {
+    const { response, parsed, status, took } = await this.limiter.run(async () => {
       const started = this.clock.now();
       let response: Response;
+      let raw: string;
       try {
         response = await this.fetchImpl(`${this.baseUrl}${pathAndQuery}`, {
           method,
@@ -485,6 +486,11 @@ export class DynadotClient {
           },
           ...(body === undefined ? {} : { body: bodyText }),
           signal: AbortSignal.timeout(this.timeoutMs),
+        });
+        raw = await response.text().catch((error: unknown) => {
+          // The HTTP failure is usable even if its diagnostic body is lost.
+          if (!response.ok) return '';
+          throw error;
         });
       } catch (error) {
         const timedOut =
@@ -501,27 +507,28 @@ export class DynadotClient {
           0,
         );
       }
-      return { response, raw: await response.text(), started };
+      const took = this.clock.now() - started;
+      let parsed: unknown = undefined;
+      try {
+        parsed = raw.trim() ? JSON.parse(raw) : undefined;
+      } catch {
+        parsed = undefined;
+      }
+      // The envelope's code mirrors the status; trust whichever says failure.
+      const code = envelopeCode(parsed);
+      const status = !response.ok ? response.status : (code ?? response.status);
+      // Pause before releasing the turn to the next request on this key.
+      if (status === 429) {
+        const retryAfter = Number(response.headers.get('retry-after'));
+        this.limiter.pause(
+          retryAfter > 0 ? retryAfter * 1000 : RATE_LIMIT_PAUSE_MS,
+        );
+      }
+      return { response, parsed, status, took };
     });
-    const took = this.clock.now() - started;
     if (took > SLOW_CALL_MS) {
       console.warn(
         `[dynadot] ${method} ${endpoint} took ${Math.round(took / 1000)}s`,
-      );
-    }
-    let parsed: unknown = undefined;
-    try {
-      parsed = raw.trim() ? JSON.parse(raw) : undefined;
-    } catch {
-      parsed = undefined;
-    }
-    // The envelope's code mirrors the status; trust whichever says failure.
-    const code = envelopeCode(parsed);
-    const status = !response.ok ? response.status : (code ?? response.status);
-    if (status === 429) {
-      const retryAfter = Number(response.headers.get('retry-after'));
-      this.limiter.pause(
-        retryAfter > 0 ? retryAfter * 1000 : RATE_LIMIT_PAUSE_MS,
       );
     }
     if (status < 200 || status >= 300) {
