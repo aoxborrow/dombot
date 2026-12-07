@@ -61,11 +61,14 @@ export interface DomainsCardActions {
   onArchiveStatus: (labels: ArchiveLabel[]) => void;
 }
 
+const NO_STATES: readonly MarketStateChoice[] = [];
+
 export function DomainsCards({
   view,
   rows,
   listings,
   markets,
+  states: statusFilter = NO_STATES,
   listPrices,
   traffic,
   expiresWithin,
@@ -83,6 +86,9 @@ export function DomainsCards({
   /** The markets in play: the Markets filter's, else every connected one;
    * none without a market account. */
   markets: readonly string[];
+  /** The Markets filter's Status. Discrepancies compares only the listings
+   * in it, as the filter does when the card is clicked. */
+  states?: readonly MarketStateChoice[];
   listPrices: Record<string, ListPrice>;
   /** Each name's market views and leads (30 and 365 days), where fetched. */
   traffic: Record<string, DomainTrafficTotals>;
@@ -104,6 +110,8 @@ export function DomainsCards({
         markets.includes(l.market),
       );
     const statesOf = (d: Domain) => listingsOf(d).map(marketState);
+    // The Status's listing states; Discrepancies compares only those.
+    const picked = statusFilter.filter((s) => s !== 'none');
     if (view === 'archive') {
       const n: Record<ArchiveLabel, number> = {
         sold: 0,
@@ -159,7 +167,12 @@ export function DomainsCards({
         if (states.includes('rejected') || states.includes('inactive'))
           issues += 1;
         const mine = listPrices[toAscii(d.domainName)];
-        const prices = listingsOf(d).map((l) => priceComparison(l, mine));
+        const prices = listingsOf(d)
+          .filter((l) => {
+            const state = marketState(l);
+            return !picked.length || (!!state && picked.includes(state));
+          })
+          .map((l) => priceComparison(l, mine));
         if (prices.includes('above')) above += 1;
         if (prices.includes('below')) below += 1;
         if (prices.includes('above') || prices.includes('below')) apart += 1;
@@ -203,6 +216,7 @@ export function DomainsCards({
     };
   }, [
     view,
+    statusFilter,
     rows,
     listings,
     markets,

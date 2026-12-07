@@ -2581,6 +2581,7 @@ export default function Domains() {
             rows={filtered}
             listings={marketListings}
             markets={marketsOn ? cardMarkets : []}
+            states={marketsFilter.states}
             listPrices={listPrices}
             traffic={marketTraffic.domains}
             expiresWithin={expiresWithin}
