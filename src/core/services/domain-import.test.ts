@@ -424,6 +424,11 @@ describe('importing domains', () => {
         registration: { expirationDate: '2025-01-01', autoRenew: false },
       }),
     ]);
+    // Capitalizations, one in capitals end to end and one only Unicode spells.
+    setDomainSpellings([
+      { domainName: 'xn--mnich-kva.de', spelling: 'Münich.de' },
+      { domainName: 'sold.example', spelling: 'SOLD.EXAMPLE' },
+    ]);
     const exportAll = () => {
       const events = listEvents();
       const own = ownershipByDomain(events);
@@ -453,6 +458,7 @@ describe('importing domains', () => {
           listPrices: getListPrices(),
           pricing: getPortfolioPricing(),
           manualPrices: getManualPrices(),
+          spellings: getDomainSpellings(),
           statusOf: (d) => {
             const st = standingOf(
               d,
@@ -494,6 +500,10 @@ describe('importing domains', () => {
     };
     expect(importable(second)).toEqual(importable(first));
     expect(nameNotes()['xn--mnich-kva.de']).toBe('line one\nline "two", three');
+    expect(getDomainSpellings()).toEqual({
+      'xn--mnich-kva.de': 'Münich.de',
+      'sold.example': 'SOLD.EXAMPLE',
+    });
   });
 });
 

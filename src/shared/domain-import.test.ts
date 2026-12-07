@@ -51,6 +51,13 @@ describe('reading a file', () => {
     ]);
   });
 
+  it('reads no capitalization from a punycode cell in capitals', () => {
+    const r = run('Domain\nXN--MNICH-KVA.DE\nxn--mnich-kva.De\n');
+    expect(r.rows.map((x) => [x.domain, x.spelling])).toEqual([
+      ['xn--mnich-kva.de', undefined],
+    ]);
+  });
+
   it('reads a DomBot export back in full', () => {
     const r = run(
       [

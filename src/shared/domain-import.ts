@@ -561,15 +561,24 @@ export function buildRows(
       continue;
     }
     // The name as typed, when it has capitals: the Domain cell, or the IDN
-    // cell for a name only Unicode can capitalize. A name in capitals from
+    // cell for a name only Unicode can capitalize. A cell in capitals from
     // end to end (EXAMPLE.COM) is how some registrars export every name,
-    // not a capitalization anyone chose, so it's left out.
+    // not a capitalization anyone chose, so it's left out, except in
+    // DomBot's own export, which writes yours. A punycode (xn--) cell's
+    // capitals say nothing about the Unicode name, so it's never read.
+    const ownExport = setup.format?.id === 'dombot';
     const spelling = [
       domainCol !== -1 ? cells[domainCol] : '',
       idnCol !== -1 ? cells[idnCol] : '',
     ]
-      .map((cell) => typedSpelling(domain, nameInCell(cell ?? '')))
-      .find((typed) => typed && typed !== typed.toUpperCase());
+      .map((cell) => nameInCell(cell ?? ''))
+      .filter(
+        (typed) =>
+          !/(^|\.)xn--/i.test(typed) &&
+          (ownExport || typed !== typed.toUpperCase()),
+      )
+      .map((typed) => typedSpelling(domain, typed))
+      .find(Boolean);
     if (spelling) row.spelling = spelling;
     for (const message of [...warnings, ...rowWarnings(row, ctx.today)])
       issues.push({ line, domain, level: 'warning', message });
