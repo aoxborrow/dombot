@@ -41,6 +41,22 @@ export function stagePortfolioPatch(
   ]);
 }
 
+export function unconfirmedFields(
+  pending: readonly PendingPatch[],
+  fields: Partial<Domain>,
+  throughOrder = Infinity,
+): PendingPatch[] {
+  const confirmedKeys = Object.keys(fields) as (keyof Domain)[];
+  return pending.flatMap((layer) => {
+    if (layer.order > throughOrder) return [layer];
+    if (!confirmedKeys.some((field) => Object.hasOwn(layer.fields, field)))
+      return [layer];
+    const fields = { ...layer.fields };
+    for (const field of confirmedKeys) delete fields[field];
+    return Object.keys(fields).length ? [{ ...layer, fields }] : [];
+  });
+}
+
 /** Confirmed fields retire earlier guesses for the same fields on this row. */
 export function confirmPortfolioPatch(
   state: PortfolioDetailState,
@@ -55,15 +71,7 @@ export function confirmPortfolioPatch(
   const pending = state.optimisticDetail[key];
   if (!pending?.length) return { enriched };
 
-  const confirmedKeys = Object.keys(fields) as (keyof Domain)[];
-  const remaining = pending.flatMap((layer) => {
-    if (layer.order > throughOrder) return [layer];
-    if (!confirmedKeys.some((field) => Object.hasOwn(layer.fields, field)))
-      return [layer];
-    const fields = { ...layer.fields };
-    for (const field of confirmedKeys) delete fields[field];
-    return Object.keys(fields).length ? [{ ...layer, fields }] : [];
-  });
+  const remaining = unconfirmedFields(pending, fields, throughOrder);
   return { enriched, optimisticDetail: replacePending(state, key, remaining) };
 }
 

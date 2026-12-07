@@ -1,9 +1,14 @@
 import {
-  confirmPortfolioPatch,
+  unconfirmedFields,
   type PortfolioDetailState,
 } from './portfolio-optimism';
 import { domainKey } from '../../shared/account-key';
-import type { BulkJob, DomainOpResult, DomainTarget } from '../../shared/ipc';
+import type {
+  BulkJob,
+  Domain,
+  DomainOpResult,
+  DomainTarget,
+} from '../../shared/ipc';
 
 interface BulkState extends PortfolioDetailState {
   bulk: BulkJob | null;
@@ -133,16 +138,34 @@ export function applyBulkSnapshot(
     // Overlay results while the job runs, and the ones recovered when this
     // window first sees a live job (progress that beat startBulk's answer).
     if (current ? current.status === 'running' : live) {
+      let summaries: Map<string, Domain> | undefined;
       for (const { target, status, patch } of nextResults) {
         if (status !== 'ok' || !patch) continue;
         const key = domainKey(target);
-        const updated = confirmPortfolioPatch(
-          { portfolio: state.portfolio, enriched, optimisticDetail },
-          key,
-          patch,
-        );
-        enriched = updated.enriched ?? enriched;
-        optimisticDetail = updated.optimisticDetail ?? optimisticDetail;
+        let row: Domain | undefined = enriched[key];
+        if (!row && nextResults.length === 1) {
+          row = state.portfolio.find((entry) => domainKey(entry) === key);
+        } else if (!row) {
+          if (!summaries) {
+            summaries = new Map();
+            for (const entry of state.portfolio) {
+              const id = domainKey(entry);
+              if (!summaries.has(id)) summaries.set(id, entry);
+            }
+          }
+          row = summaries.get(key);
+        }
+        if (!row) continue;
+        if (enriched === state.enriched) enriched = { ...enriched };
+        enriched[key] = { ...row, ...patch };
+        const pending = optimisticDetail[key];
+        if (pending?.length) {
+          if (optimisticDetail === state.optimisticDetail)
+            optimisticDetail = { ...optimisticDetail };
+          const remaining = unconfirmedFields(pending, patch);
+          if (remaining.length) optimisticDetail[key] = remaining;
+          else delete optimisticDetail[key];
+        }
       }
     }
   }

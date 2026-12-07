@@ -360,3 +360,50 @@ describe('overlapping row updates', () => {
     },
   );
 });
+
+it('copies each row map once when recovering a batch of unseen results', () => {
+  const rows = Array.from(
+    { length: 100 },
+    (_, i) =>
+      ({
+        ...first,
+        domainName: 'bulk-' + i + '.example',
+        locked: false,
+      }) as Domain,
+  );
+  const details = Object.fromEntries(rows.map((row) => [domainKey(row), row]));
+  const pending = Object.fromEntries(
+    rows.map((row) => [
+      domainKey(row),
+      [{ order: 1, fields: { locked: false, privacy: true } }],
+    ]),
+  );
+  const detailCopies = vi.fn(Reflect.ownKeys);
+  const pendingCopies = vi.fn(Reflect.ownKeys);
+  useAppStore.setState({
+    portfolio: rows,
+    enriched: new Proxy<typeof details>(details, { ownKeys: detailCopies }),
+    optimisticDetail: new Proxy<typeof pending>(pending, {
+      ownKeys: pendingCopies,
+    }),
+  });
+  useAppStore.getState().applyBulkFinished({
+    ...finished,
+    total: rows.length,
+    counts: { ...counts, ok: rows.length },
+    results: rows.map((row) => ({
+      ...result,
+      target: { ...first, domainName: row.domainName },
+    })),
+  });
+  const state = useAppStore.getState();
+  expect(detailCopies).toHaveBeenCalledTimes(1);
+  expect(pendingCopies).toHaveBeenCalledTimes(1);
+  for (const row of rows) {
+    expect(state.enriched[domainKey(row)].locked).toBe(true);
+    expect(state.optimisticDetail[domainKey(row)][0].fields).toEqual({
+      privacy: true,
+    });
+    expect(details[domainKey(row)].locked).toBe(false);
+  }
+});
