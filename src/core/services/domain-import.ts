@@ -21,6 +21,8 @@ import type { RenewalPrice } from '../../shared/renewal-prices';
 import { toCurrencyCode, type CurrencyCode } from '../../shared/currencies';
 import { broadcastPortfolioChanged } from '../events';
 import { getListPrices, setListPrices } from './list-prices';
+import { typedSpelling } from '../../shared/domain-spelling';
+import { getDomainSpellings, setDomainSpellings } from './domain-spellings';
 import {
   deleteDomainEvents,
   listEvents,
@@ -105,6 +107,8 @@ interface Writes {
   /** null clears the name's renewal price. */
   renewals: [string, RenewalPrice | null][];
   listPrice: ListPriceInput[];
+  /** Capitalizations the file gives that differ from yours. */
+  spellings: { domainName: string; spelling: string }[];
 }
 
 function compute(
@@ -120,6 +124,7 @@ function compute(
     folders: [],
     renewals: [],
     listPrice: [],
+    spellings: [],
   };
 
   // The data as it stands.
@@ -146,6 +151,7 @@ function compute(
   const newFolders = new Map<string, string>();
   const renewals = getManualPrices();
   const listPrices = getListPrices();
+  const spellings = getDomainSpellings();
 
   const fresh = (fields: Omit<DomainEvent, 'id' | 'createdAt' | 'updatedAt'>) =>
     newEvent(
@@ -463,6 +469,13 @@ function compute(
     }
 
     // ── your data about the name ──────────────────────────────────────────
+    // A name typed with capitals sets yours; a plain one leaves it alone.
+    const spelling = row.spelling ? typedSpelling(key, row.spelling) : null;
+    if (spelling && spelling !== spellings[key]) {
+      writes.spellings.push({ domainName: key, spelling });
+      change('Capitalization', spellings[key] ?? null, spelling);
+    }
+
     if (row.notes && row.notes !== notes[key]) {
       writes.notes.push([key, row.notes]);
       change('Notes', clip(notes[key]), clip(row.notes));
@@ -600,7 +613,7 @@ export function planImport(rows: ImportRow[]): ImportPlan {
 export function importDomains(
   rows: ImportRow[],
   options: { importId: string },
-): ImportPlan & { importId: string } {
+): ImportPlan & { importId: string; spelled: string[] } {
   const { plan, writes } = compute(rows, options.importId, Date.now());
 
   putImportedDomains(writes.imported, options.importId);
@@ -627,6 +640,9 @@ export function importDomains(
   }
   setManualPrices(writes.renewals);
   if (writes.listPrice.length > 0) setListPrices(writes.listPrice);
+  const spelled = writes.spellings.length
+    ? setDomainSpellings(writes.spellings)
+    : [];
   broadcastPortfolioChanged();
-  return { ...plan, importId: options.importId };
+  return { ...plan, importId: options.importId, spelled };
 }

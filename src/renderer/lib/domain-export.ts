@@ -48,6 +48,7 @@ export async function exportAllDomains(): Promise<number | null> {
     listPrices: s.listPrices,
     pricing: s.pricing,
     manualPrices: await window.api.getManualPrices(),
+    spellings: s.domainSpellings,
     statusOf: (d) => {
       const key = toAscii(d.domainName);
       const st = standingOf(

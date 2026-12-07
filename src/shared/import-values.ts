@@ -15,6 +15,15 @@ import { resolveRegistrar } from './registrar-mapping';
 
 // ── domains ─────────────────────────────────────────────────────────────────
 
+/** A Domain cell's name as typed: no quotes, protocol or path. */
+export function nameInCell(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+    .replace(/[/?#].*$/, '');
+}
+
 /**
  * A domain cell as its ASCII key. Takes Unicode or punycode, any case, a
  * scheme, a path, or a trailing dot. A subdomain is an error that names the
@@ -23,9 +32,7 @@ import { resolveRegistrar } from './registrar-mapping';
 export function readDomain(raw: string): string | null {
   const cell = raw.trim().replace(/^["']+|["']+$/g, '');
   if (!cell) return null;
-  const key = toAscii(
-    cell.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/[/?#].*$/, ''),
-  );
+  const key = toAscii(nameInCell(cell));
   if (!isDomainKey(key)) throw new Error(`“${cell}” is not a domain name.`);
   const registrable = getDomain(key);
   if (registrable && registrable !== key) {

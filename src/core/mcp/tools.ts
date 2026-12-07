@@ -28,6 +28,11 @@ import { accountById } from '../services/accounts';
 import { getImportedDomains } from '../services/imported-domains';
 import { getListPrices, setListPrices } from '../services/list-prices';
 import {
+  domainSpelling,
+  setDomainSpellings,
+} from '../services/domain-spellings';
+import { pushSpellings } from '../services/markets/writes';
+import {
   getPurchases,
   holdings,
   setNotes,
@@ -1279,6 +1284,7 @@ export function registerTools(server: McpServer): void {
         registrar: r,
         accountId: account.id,
         accountLabel: account.label,
+        capitalization: domainSpelling(key),
       });
     },
   );
@@ -1329,6 +1335,35 @@ export function registerTools(server: McpServer): void {
       const key = assertInPortfolio(domain);
       const saved = setNotes(key, notes);
       return localWrite({ domain: key, notes: saved?.notes || null });
+    },
+  );
+
+  server.registerTool(
+    'domain_capitalization_set',
+    {
+      title: 'Set a domain’s capitalization',
+      description:
+        'For a single domain: set how DomBot shows the name, e.g. "DomBot.ai" for dombot.ai. Only which letters are capitals can change. null or the plain lowercase name clears it. Works for synced, imported, and Archive names. Sent as the display name to markets that show one (Afternic, SellerHub) where the name is listed; registrars are never changed. Returns any market listing that refused it.',
+      inputSchema: {
+        domain,
+        capitalization: z
+          .string()
+          .max(300)
+          .nullable()
+          .describe('The name with the capitals you want; null clears it.'),
+      },
+      annotations: { readOnlyHint: false, idempotentHint: true },
+    },
+    async ({ domain, capitalization }) => {
+      const key = assertInPortfolio(domain);
+      setDomainSpellings([{ domainName: key, spelling: capitalization }]);
+      // Even when unchanged: setting it again retries a market that refused.
+      const marketErrors = await pushSpellings([key]);
+      return localWrite({
+        domain: key,
+        capitalization: domainSpelling(key),
+        marketErrors,
+      });
     },
   );
 

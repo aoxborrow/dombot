@@ -23,6 +23,7 @@ import { accountName } from '../../lib/domain-history';
 import { syncProblems } from '../../lib/activity';
 import { timeAgo } from '../../lib/time';
 import { useAppStore } from '../../store/app';
+import { useSpelled } from '../../lib/spelling';
 import { useAvailableUpdate, useUpdates } from '../../lib/updates';
 import { useUnconvertible } from '../../lib/unconvertible';
 import type { UnconvertibleAmount } from '../../../shared/unconvertible';
@@ -382,6 +383,7 @@ function NotificationRow({
   settingsTab?: 'registrars' | 'markets';
   onNavigate: () => void;
 }) {
+  const spell = useSpelled();
   if (n.kind === 'sync-error') {
     return (
       <BellRow
@@ -400,6 +402,7 @@ function NotificationRow({
     );
   }
   const name = toUnicode(n.domain ?? '');
+  const shown = spell(name);
   const departure = n.kind === 'departure';
   return (
     <BellRow
@@ -409,10 +412,10 @@ function NotificationRow({
       // Activity clears its other filters so this name shows.
       state={{ fresh: true }}
       onNavigate={onNavigate}
-      title={account ? `${name}, ${account}` : name}
+      title={account ? `${shown}, ${account}` : shown}
       at={n.at}
     >
-      <span className="font-mono">{name}</span>{' '}
+      <span className="font-mono">{shown}</span>{' '}
       <span className="text-muted-foreground">
         {departure ? 'removed' : 'added'}
         {account && ` ${departure ? 'from' : 'to'} ${account}`}
@@ -436,6 +439,7 @@ function UnconvertibleRow({
   onNavigate: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const spell = useSpelled();
   const n = items.length;
   return (
     <div>
@@ -496,7 +500,7 @@ function UnconvertibleRow({
                     className="flex items-center gap-2 py-1 pr-3 pl-[38px] text-sm hover:bg-foreground/5 dark:hover:bg-accent/50"
                   >
                     <span className="min-w-0 flex-1 truncate font-mono">
-                      {name}
+                      {spell(name)}
                     </span>
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {item.kind[0].toUpperCase() + item.kind.slice(1)} ·{' '}
@@ -533,7 +537,7 @@ function SaleRow({
   market: string;
   onNavigate: () => void;
 }) {
-  const name = toUnicode(sale.name);
+  const name = useSpelled()(sale.name);
   const what = sale.action ? SALE_ACTION[sale.action] : 'in progress';
   return (
     <BellRow

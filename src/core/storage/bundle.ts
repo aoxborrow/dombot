@@ -26,6 +26,10 @@ import {
 } from '../services/domain-events';
 import { CREDENTIALS_NAMESPACE, RENEWAL_PRICES_NAMESPACE } from './names';
 import { LIST_PRICES_NAMESPACE, cleanListPrice } from '../services/list-prices';
+import {
+  SPELLINGS_NAMESPACE,
+  cleanDomainSpelling,
+} from '../services/domain-spellings';
 import { cleanRenewalPrice } from '../services/pricing';
 import {
   IMPORTED_DOMAINS_NAMESPACE,
@@ -62,11 +66,12 @@ export const BUNDLE_FORMAT = 'dombot-data';
 // v9 adds the market namespaces (docs/markets.md): `market-accounts`,
 // `market-credentials`, `market-last-sync`, `market-sales`, `market-stats`,
 // `market-domain-stats`, `market-search-snapshots`.
-export const BUNDLE_VERSION = 9;
+// v10 adds `domain-spellings`, your capitalization of names.
+export const BUNDLE_VERSION = 10;
 
 export interface DataBundle {
   format: typeof BUNDLE_FORMAT;
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | typeof BUNDLE_VERSION;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | typeof BUNDLE_VERSION;
   exportedAt: string;
   /** Which DomBot wrote it (informational). */
   app: { version: string; platform: string };
@@ -109,7 +114,7 @@ export function parseBundle(text: string): DataBundle {
     throw new BundleError('Not a DomBot data file.');
   }
   if (
-    ![1, 2, 3, 4, 5, 6, 7, 8, BUNDLE_VERSION].includes(head.version as number)
+    ![1, 2, 3, 4, 5, 6, 7, 8, 9, BUNDLE_VERSION].includes(head.version as number)
   ) {
     throw new BundleError(
       `This file was made by a newer DomBot (format v${String(head.version)}). Update and try again.`,
@@ -197,6 +202,13 @@ export function parseBundle(text: string): DataBundle {
       LIST_PRICES_NAMESPACE,
       listPrices,
       cleanListPrice,
+    );
+  const spellings = head.namespaces[SPELLINGS_NAMESPACE];
+  if (spellings)
+    head.namespaces[SPELLINGS_NAMESPACE] = cleanEntries(
+      SPELLINGS_NAMESPACE,
+      spellings,
+      cleanDomainSpelling,
     );
   // Validate every proxy profile, and every account's pointer to one, so an
   // import can't smuggle in a private/reserved-IP or otherwise malformed proxy

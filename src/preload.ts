@@ -166,6 +166,9 @@ const api: DombotApi = {
   getImportedDomains: () => ipcRenderer.invoke(IpcChannels.getImportedDomains),
   updateImportedDomain: (domainName, fields) =>
     ipcRenderer.invoke(IpcChannels.updateImportedDomain, domainName, fields),
+  getDomainSpellings: () => ipcRenderer.invoke(IpcChannels.getDomainSpellings),
+  setDomainSpellings: (inputs) =>
+    ipcRenderer.invoke(IpcChannels.setDomainSpellings, inputs),
   getListPrices: () => ipcRenderer.invoke(IpcChannels.getListPrices),
   setListPrices: (inputs) =>
     ipcRenderer.invoke(IpcChannels.setListPrices, inputs),

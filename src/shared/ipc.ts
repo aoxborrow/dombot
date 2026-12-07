@@ -219,6 +219,8 @@ export const IpcChannels = {
   updateImportedDomain: 'importedDomains:update',
   getListPrices: 'listPrices:list',
   setListPrices: 'listPrices:set',
+  getDomainSpellings: 'spellings:list',
+  setDomainSpellings: 'spellings:set',
   getMarketCatalog: 'markets:catalog',
   listMarketAccounts: 'markets:listAccounts',
   connectMarketAccount: 'markets:connectAccount',
@@ -484,6 +486,19 @@ export interface SaleInput {
   mark?: boolean;
 }
 
+/** Your capitalization of a name (shared/domain-spelling.ts); null clears it. */
+export interface DomainSpellingInput {
+  domainName: string;
+  spelling: string | null;
+}
+
+/** After a capitalization change: every spelling, and markets that refused it. */
+export interface DomainSpellingsResult {
+  spellings: Record<string, string>;
+  /** A market listing that couldn't take the new capitalization. */
+  marketErrors: { name: string; market: string; message: string }[];
+}
+
 /**
  * Your asking price for a name, synced or imported (docs/domain-import-export.md).
  * Amounts are canonical decimals, all in `currency`. At least one is set.
@@ -528,6 +543,8 @@ export interface ImportRow {
   /** A folder name. */
   folder?: string;
   notes?: string;
+  /** The name as typed, when it has capitals: becomes your capitalization. */
+  spelling?: string;
   registration?: {
     /** A registrar id DomBot knows. */
     registrar?: string;
@@ -1244,6 +1261,17 @@ export interface DombotApi {
   setListPrices: (
     inputs: ListPriceInput[],
   ) => Promise<Record<string, ListPrice>>;
+
+  // Capitalization (keyed by domain name; any name, synced or imported)
+  /** Every name's capitalization, keyed by the normalized domain name. */
+  getDomainSpellings: () => Promise<Record<string, string>>;
+  /**
+   * Set or clear capitalizations in one write, then send them to the markets
+   * that list the names and show buyers a capitalized name.
+   */
+  setDomainSpellings: (
+    inputs: DomainSpellingInput[],
+  ) => Promise<DomainSpellingsResult>;
 
   // Markets (docs/markets.md). Account changes return every account after.
   /** The markets DomBot supports, for Settings → Markets. */

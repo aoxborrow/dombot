@@ -22,6 +22,8 @@ import type {
   ImportedDomainFields,
   ListPrice,
   ListPriceInput,
+  DomainSpellingInput,
+  DomainSpellingsResult,
   AppInfo,
   AppSettings,
   BulkJob,
@@ -342,6 +344,17 @@ interface AppState {
   /** Set or clear (all amounts blank) asking prices in one write. */
   saveListPrices: (inputs: ListPriceInput[]) => Promise<void>;
 
+  /** Your capitalization of names, keyed by normalized domain name. */
+  domainSpellings: Record<string, string>;
+  loadDomainSpellings: () => Promise<void>;
+  /**
+   * Set or clear capitalizations, and send them to the markets that show
+   * one. Returns the market listings that refused it.
+   */
+  saveDomainSpellings: (
+    inputs: DomainSpellingInput[],
+  ) => Promise<DomainSpellingsResult['marketErrors']>;
+
   /**
    * Public registration for names on History, keyed by domain name; null for
    * a name that couldn't be looked up.
@@ -521,6 +534,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().loadFolders(),
       get().loadPurchases(),
       get().loadListPrices(),
+      get().loadDomainSpellings(),
       get().loadPricing(),
       get().loadRegistrars(),
       get().loadMarkets(),
@@ -1010,6 +1024,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveListPrices: async (inputs) => {
     set({ listPrices: await window.api.setListPrices(inputs) });
   },
+  domainSpellings: {},
+  loadDomainSpellings: async () => {
+    set({ domainSpellings: await window.api.getDomainSpellings() });
+  },
+  saveDomainSpellings: async (inputs) => {
+    const { spellings, marketErrors } =
+      await window.api.setDomainSpellings(inputs);
+    set({ domainSpellings: spellings });
+    return marketErrors;
+  },
   registrationLookups: {},
   loadRegistrationLookups: async (domainNames) => {
     if (domainNames.length === 0) return;
@@ -1062,6 +1086,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().loadFolders(),
       get().loadPricing(),
       get().loadListPrices(),
+      get().loadDomainSpellings(),
       get().loadImportedDomains(),
     ]);
   },

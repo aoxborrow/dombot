@@ -161,7 +161,7 @@ connected account reports.
 
 | Column                      | Imported               | Notes                                                                          |
 | --------------------------- | ---------------------- | ------------------------------------------------------------------------------ |
-| `Domain`                    | required               | ASCII (punycode). Import also takes Unicode, any case, and URL forms.          |
+| `Domain`                    | required               | ASCII (punycode). Any case, Unicode, URLs. Capitals set your capitalization.   |
 | `IDN`                       | when `Domain` is blank | the Unicode spelling, written only for internationalized names                 |
 | `Status`                    | yes                    | `Owned`, `Sold`, `Expired`, `Deleted`, `Removed` (Archive's Status column)     |
 | `Folder`                    | yes                    | a folder name; missing folders are created                                     |

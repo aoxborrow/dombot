@@ -99,10 +99,15 @@ import {
   relistMarketListings,
   requestMarketVerification,
   sendSaleMessage,
+  pushSpellings,
   setMarketListingDefaults,
   setSaleAuthCode,
   writeMarketListings,
 } from '../services/markets/writes';
+import {
+  getDomainSpellings,
+  setDomainSpellings,
+} from '../services/domain-spellings';
 import type {
   MarketBulkTarget,
   MarketListingChange,
@@ -487,7 +492,16 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
   ),
   importDomains: method(
     z.tuple([s.importRows, s.importApply]),
-    async (rows, options) => importDomains(rows, options),
+    async (rows, options) => {
+      const { spelled, ...done } = importDomains(rows, options);
+      // Capitals the file gave go to the markets that show them, as an
+      // edit in the app does. A refusal there doesn't undo the import.
+      if (spelled.length)
+        await pushSpellings(spelled).catch((err: unknown) =>
+          console.error('[import] sending capitalization to markets', err),
+        );
+      return done;
+    },
   ),
 
   // ── Imported domains ────────────────────────────────────────────────────────
@@ -665,6 +679,20 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
     setListPrices(inputs);
     return getListPrices();
   }),
+
+  // ── Capitalization ────────────────────────────────────────────────────────
+  getDomainSpellings: method(none, async () => getDomainSpellings()),
+  setDomainSpellings: method(
+    z.tuple([s.domainSpellingInputs]),
+    async (inputs) => {
+      setDomainSpellings(inputs);
+      // Every name asked about, changed or not: saving again retries a
+      // market that refused it before. Listings that already show it are
+      // skipped.
+      const marketErrors = await pushSpellings(inputs.map((i) => i.domainName));
+      return { spellings: getDomainSpellings(), marketErrors };
+    },
+  ),
 
   lookupRegistrations: method(z.tuple([s.domainNameList]), async (names) =>
     lookupRegistrations(names),

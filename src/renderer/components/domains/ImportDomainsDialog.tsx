@@ -450,6 +450,7 @@ export function ImportDomainsDialog({ onClose }: { onClose: () => void }) {
           store.loadFolders(),
           store.loadPricing(),
           store.loadListPrices(),
+          store.loadDomainSpellings(),
         ]).catch(() => {});
       }
       setBusy(false);

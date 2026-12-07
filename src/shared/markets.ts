@@ -305,6 +305,11 @@ export interface MarketCapabilities {
   currencies: readonly CurrencyCode[];
   minOffer: boolean;
   floor: boolean;
+  /**
+   * The market shows buyers a capitalized name it keeps per listing
+   * (Afternic's display name, SellerHub's): DomBot sends yours there.
+   */
+  displayName: boolean;
   discount: boolean;
   leaseToOwn: boolean;
   tiers: readonly string[] | null;

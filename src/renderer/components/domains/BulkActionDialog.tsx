@@ -72,6 +72,7 @@ import {
   DEFAULT_NUMBER_FORMAT,
   formatMoneyNumber,
 } from '../../../shared/money';
+import { DomainName } from './DomainName';
 
 /**
  * The three-stage bulk dialog every bulk op uses:
@@ -755,7 +756,7 @@ function ResultsList({
             <StatusDot status={r.status} />
           </span>
           <span className="w-44 shrink-0 truncate font-mono">
-            {r.target.domainName}
+            <DomainName name={r.target.domainName} />
           </span>
           <span
             className={cn(
@@ -813,7 +814,7 @@ function AuthCodeResults({ results }: { results: DomainOpResult[] }) {
           >
             <StatusDot status={r.status} />
             <span className="w-48 shrink-0 truncate font-mono">
-              {r.target.domainName}
+              <DomainName name={r.target.domainName} />
             </span>
             {r.data?.authCode ? (
               <>

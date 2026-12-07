@@ -133,6 +133,7 @@ import { ImportDomainsDialog } from '../components/domains/ImportDomainsDialog';
 import { PurchaseDialog } from '../components/domains/PurchaseDialog';
 import { BulkPurchaseDialog } from '../components/domains/BulkPurchaseDialog';
 import { ListPriceDialog } from '../components/domains/ListPriceDialog';
+import { CapitalizationDialog } from '../components/domains/CapitalizationDialog';
 import { PriceFromListingsDialog } from '../components/domains/PriceFromListingsDialog';
 import { listedPriceFor } from '../../shared/listed-prices';
 import { MarketListingDialog } from '../components/domains/MarketListingDialog';
@@ -1100,6 +1101,9 @@ export default function Domains() {
   const [importing, setImporting] = useState(false);
   // Asking price for one name (its cell or row menu) or the selection.
   const [listPriceFor, setListPriceFor] = useState<Domain[] | null>(null);
+  const [capitalizationFor, setCapitalizationFor] = useState<string | null>(
+    null,
+  );
   // One name's listing on one market (its cell in that market's column).
   const [listingFor, setListingFor] = useState<{
     domain: Domain;
@@ -2314,6 +2318,7 @@ export default function Domains() {
         listPrices,
         pricing,
         manualPrices: await window.api.getManualPrices(),
+        spellings: useAppStore.getState().domainSpellings,
         statusOf: (d) => {
           const st = standingOfRow(d);
           return st.label ?? (st.salePending ? 'sold' : null);
@@ -2374,6 +2379,7 @@ export default function Domains() {
               onAuthCode={() => setAuthCodeFor(d)}
               onRenew={() => setRenewFor(d)}
               onNotes={() => setNotesFor(key)}
+              onCapitalization={() => setCapitalizationFor(d.domainName)}
               onEditPurchase={() => setPurchaseFor(d)}
               onEditSale={() => setSaleFor(d)}
               onEditListPrice={() => setListPriceFor([d])}
@@ -2780,6 +2786,12 @@ export default function Domains() {
         <ImportedDomainDialog
           domain={detailsFor}
           onClose={() => setDetailsFor(null)}
+        />
+      )}
+      {capitalizationFor && (
+        <CapitalizationDialog
+          domainName={capitalizationFor}
+          onClose={() => setCapitalizationFor(null)}
         />
       )}
       {listPriceFor && (

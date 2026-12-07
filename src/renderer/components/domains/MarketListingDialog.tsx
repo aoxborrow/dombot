@@ -38,6 +38,7 @@ import {
   useLeaseDefaults,
 } from '../../lib/lease-to-own';
 import { listingChange } from './market-listing-change';
+import { DomainName } from './DomainName';
 
 // One name's listing on one market, edited where it is: the fields are the
 // ones that market has (its capabilities, docs/markets.md), and Save writes
@@ -471,8 +472,9 @@ export function MarketListingDialog({
             )}
             {confirmDelist && (
               <p className="font-medium">
-                Delist {domain.domainName} from {where}? The name stays in your
-                registrar account, and you can list it again later.
+                Delist <DomainName name={domain.domainName} /> from {where}? The
+                name stays in your registrar account, and you can list it again
+                later.
               </p>
             )}
             {error && (

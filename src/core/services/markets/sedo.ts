@@ -36,6 +36,7 @@ export const SEDO_CAPABILITIES: MarketCapabilities = {
   currencies: SEDO_CURRENCIES,
   minOffer: true,
   floor: false,
+  displayName: false,
   discount: false,
   leaseToOwn: false,
   tiers: null,

@@ -3,6 +3,7 @@ import { domainKey } from '../../../shared/account-key';
 import {
   Building2,
   Calculator,
+  CaseSensitive,
   CalendarPlus,
   CircleX,
   Ellipsis,
@@ -64,7 +65,8 @@ const icon = 'text-muted-foreground';
  * its auto-renew off (docs/owned-and-archive.md). Otherwise every row in a
  * view gets the same items: what doesn't apply is greyed with the reason as
  * its tooltip (Registrar as a whole for an imported name). A name in Archive
- * gets a short flat menu: Notes, the two records, Delete.
+ * gets a short flat menu: Notes, Capitalization, the two records, Delete.
+ * Capitalization follows Notes in both.
  * Disabled outright while a write for this row is in flight.
  */
 export function RowActionsMenu({
@@ -78,6 +80,7 @@ export function RowActionsMenu({
   onAuthCode,
   onRenew,
   onNotes,
+  onCapitalization,
   onEditPurchase,
   onEditSale,
   onEditListPrice,
@@ -102,6 +105,8 @@ export function RowActionsMenu({
   onAuthCode: () => void;
   onRenew: () => void;
   onNotes: () => void;
+  /** How DomBot shows the name (DomBot.ai). */
+  onCapitalization: () => void;
   onEditPurchase: () => void;
   onEditSale: () => void;
   onEditListPrice: () => void;
@@ -248,6 +253,12 @@ export function RowActionsMenu({
       Notes{dots}
     </DropdownMenuItem>
   );
+  const capitalizationItem = (
+    <DropdownMenuItem onSelect={onCapitalization}>
+      <CaseSensitive className={icon} />
+      Capitalization{dots}
+    </DropdownMenuItem>
+  );
   const purchaseItem = (
     <DropdownMenuItem onSelect={onEditPurchase}>
       <Calculator className={icon} />
@@ -299,6 +310,7 @@ export function RowActionsMenu({
           {archive !== null ? (
             <>
               {notesItem}
+              {capitalizationItem}
               {purchaseItem}
               {saleItem}
             </>
@@ -327,6 +339,7 @@ export function RowActionsMenu({
                 />
               </MenuSub>
               {notesItem}
+              {capitalizationItem}
               {purchaseItem}
               {saleItem}
               <DropdownMenuSeparator />

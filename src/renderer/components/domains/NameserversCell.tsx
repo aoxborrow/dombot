@@ -27,6 +27,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { NameserversEditor } from './NameserversEditor';
+import { DomainName } from './DomainName';
 
 /** Registrar caveats shown inside the editor. */
 const EDITOR_NOTE: Record<string, string> = {
@@ -136,7 +137,7 @@ export function NameserversDialog({
           <DialogDescription>
             For{' '}
             <span className="font-mono text-foreground">
-              {domain.domainName}
+              <DomainName name={domain.domainName} />
             </span>
             . One per line. Replaces the full set at the registrar.
           </DialogDescription>
@@ -205,7 +206,9 @@ function EditorWithPresets({
     <div className="flex flex-col gap-2">
       <p className="text-sm font-medium">
         Nameservers for{' '}
-        <span className="font-mono font-normal">{domain.domainName}</span>
+        <span className="font-mono font-normal">
+          <DomainName name={domain.domainName} />
+        </span>
       </p>
       <p className="text-xs text-muted-foreground">
         One per line. Replaces the full set at the registrar.

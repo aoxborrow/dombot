@@ -643,6 +643,41 @@ describe('sales as sold events', () => {
     ]);
   });
 
+  it('records a sale a market sent in capitals under the name’s key', async () => {
+    await connect();
+    fake.sales = [sale('t1', 'GONE.COM', '2021-05-04')];
+    await syncMarketAccount(ACCOUNT);
+    expect(sold()).toEqual([
+      expect.objectContaining({ domain: 'gone.com', amount: '499.00' }),
+    ]);
+    expect(marketSales().map((s) => s.name)).toEqual(['gone.com']);
+    expect(marketSale(ACCOUNT, 't1')?.name).toBe('gone.com');
+  });
+
+  it('links your own sale when the market sends the name in capitals', async () => {
+    putEvents([
+      newEvent({
+        domain: 'mine.com',
+        type: DomainEventType.Sold,
+        source: DomainEventSource.User,
+        date: '2026-10-10',
+        amount: null,
+        currency: null,
+      }),
+    ]);
+    await connect();
+    fake.sales = [sale('t1', 'MINE.COM', '2026-10-08')];
+    await syncMarketAccount(ACCOUNT);
+    expect(sold()).toEqual([
+      expect.objectContaining({
+        domain: 'mine.com',
+        source: DomainEventSource.User,
+        amount: '499.00',
+        marketSale: `${ACCOUNT}:t1`,
+      }),
+    ]);
+  });
+
   it("doesn't archive a name you hold again after an old sale", async () => {
     held.add('dns.tools');
     held.add('fresh.com');

@@ -48,6 +48,31 @@ vi.mock('../services/list-prices', () => ({
   getListPrices: () => getListPrices(),
   setListPrices: (...a: unknown[]) => setListPrices(...a),
 }));
+const spellings = new Map<string, string>();
+const setDomainSpellings = vi.fn(
+  (inputs: { domainName: string; spelling: string | null }[]) => {
+    const changed: string[] = [];
+    for (const { domainName, spelling } of inputs) {
+      if (spelling && spelling !== domainName)
+        spellings.set(domainName, spelling);
+      else spellings.delete(domainName);
+      changed.push(domainName);
+    }
+    return changed;
+  },
+);
+vi.mock('../services/domain-spellings', () => ({
+  domainSpelling: (name: string) => spellings.get(name) ?? null,
+  setDomainSpellings: (...a: Parameters<typeof setDomainSpellings>) =>
+    setDomainSpellings(...a),
+}));
+const pushSpellings = vi.fn<(names: string[]) => Promise<unknown[]>>(
+  async () => [],
+);
+vi.mock('../services/markets/writes', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  pushSpellings: (names: string[]) => pushSpellings(names),
+}));
 const getManualPrices = vi.fn<() => Record<string, unknown>>(() => ({}));
 const setManualPrice = vi.fn();
 vi.mock('../services/pricing', () => ({
@@ -963,6 +988,27 @@ describe('local write tools', () => {
       await call('domain_note_set', { domain: 'A.com', notes: 'Brandable' }),
     ).toEqual({ domain: 'a.com', notes: 'Brandable' });
     expect(setNotes).toHaveBeenCalledWith('a.com', 'Brandable');
+    expect(broadcastPortfolioChanged).toHaveBeenCalled();
+  });
+
+  it('domain_capitalization_set saves it and sends it to the markets', async () => {
+    pushSpellings.mockResolvedValueOnce([
+      { name: 'a.com', market: 'Afternic', message: 'No.' },
+    ]);
+    expect(
+      await call('domain_capitalization_set', {
+        domain: 'a.com',
+        capitalization: 'A.com',
+      }),
+    ).toEqual({
+      domain: 'a.com',
+      capitalization: 'A.com',
+      marketErrors: [{ name: 'a.com', market: 'Afternic', message: 'No.' }],
+    });
+    expect(setDomainSpellings).toHaveBeenCalledWith([
+      { domainName: 'a.com', spelling: 'A.com' },
+    ]);
+    expect(pushSpellings).toHaveBeenCalledWith(['a.com']);
     expect(broadcastPortfolioChanged).toHaveBeenCalled();
   });
 

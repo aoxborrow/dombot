@@ -17,6 +17,7 @@ import {
   DEFAULT_NUMBER_FORMAT,
   formatMoneyNumber,
 } from '../../../shared/money';
+import { DomainName } from './DomainName';
 
 const MAX_YEARS = 10;
 /** What the user types to confirm — renewals charge the registrar account. */
@@ -94,7 +95,9 @@ export function RenewDialog({
       description={
         <>
           Renew{' '}
-          <span className="font-mono text-foreground">{domain.domainName}</span>{' '}
+          <span className="font-mono text-foreground">
+            <DomainName name={domain.domainName} />
+          </span>{' '}
           at its registrar. This charges your registrar account.
         </>
       }
