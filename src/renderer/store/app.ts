@@ -8,6 +8,7 @@ import {
   acceptsBulkSnapshot,
   applyBulkSnapshot,
   countSingleMutation,
+  mergeResult,
   withKnownBulkTargets,
 } from './bulk-state';
 import type {
@@ -1117,7 +1118,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         needsSnapshot = true;
         return state;
       }
-      if (done <= current.results.length) return state;
+      if (done <= current.results.length) {
+        // Already recorded, maybe from a redacted snapshot: keep its counts
+        // and patch, but take an auth code this event carries.
+        const held = current.results[done - 1];
+        const merged = held && mergeResult(held, result);
+        if (!merged || merged === held) return state;
+        const results = [...current.results];
+        results[done - 1] = merged;
+        return { bulk: { ...current, results } };
+      }
       const counts = { ...current.counts };
       counts[result.status] = (counts[result.status] ?? 0) + 1;
       return applyBulkSnapshot(state, {

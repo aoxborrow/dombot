@@ -87,7 +87,7 @@ export function acceptsBulkSnapshot(
  * later copy of the same result when this one arrived without it (a host
  * strips it from the stored job, so which copy lands first is a race).
  */
-function mergeResult(
+export function mergeResult(
   held: DomainOpResult,
   incoming: DomainOpResult | undefined,
 ): DomainOpResult {

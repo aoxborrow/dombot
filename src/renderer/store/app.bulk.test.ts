@@ -317,4 +317,17 @@ describe('bulk auth codes', () => {
     useAppStore.getState().applyBulkFinished(job([redacted], 'done'));
     expect(useAppStore.getState().bulk?.results).toEqual([withCode]);
   });
+
+  it('takes a code from progress for a result a redacted snapshot recorded', () => {
+    useAppStore.setState({ bulk: job([redacted], 'running') });
+    useAppStore.getState().applyBulkProgress({
+      jobId: running.id,
+      done: 1,
+      total: 1,
+      result: withCode,
+    });
+    const bulk = useAppStore.getState().bulk;
+    expect(bulk?.results).toEqual([withCode]);
+    expect(bulk?.counts.ok).toBe(1);
+  });
 });
