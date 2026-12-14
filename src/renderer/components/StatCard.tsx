@@ -53,7 +53,7 @@ export function StatCard({
   icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
   /** Tailwind text-color for the icon, e.g. "text-brand-400". */
   accentClass: string;
-  label: string;
+  label: ReactNode;
   value: string | StatSlot[];
   size?: 'default' | 'sm';
   to?: string;

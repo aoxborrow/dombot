@@ -753,7 +753,7 @@ export default function Sales() {
   }
 
   const exportButton = (
-    <div className="flex items-center gap-3">
+    <div className="ml-auto flex flex-wrap items-center gap-3">
       {exportNote && (
         <span className="text-sm text-brand" role="status">
           {exportNote}
@@ -781,7 +781,6 @@ export default function Sales() {
               {pendingOnly ? 'Pending' : 'All'}
             </span>
           </h1>
-          {exportButton}
         </div>
 
         <SalesCards
@@ -834,6 +833,7 @@ export default function Sales() {
               {undated} undated sale{undated === 1 ? '' : 's'} left out
             </span>
           )}
+          {exportButton}
         </FilterToolbar>
       </div>
 
