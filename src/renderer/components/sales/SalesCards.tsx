@@ -5,6 +5,7 @@ import {
   Clock,
   Coins,
   Gem,
+  Info,
   Receipt,
   TrendingUp,
   TriangleAlert,
@@ -14,6 +15,7 @@ import type { ExchangeRates } from '../../../shared/exchange-rates';
 import { recordIn, saleTotalsIn, type SaleRecord } from '../../../shared/sales';
 import { cn } from '@/lib/utils';
 import { isPending } from '../../lib/sales';
+import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { StatCard, StatCardRow } from '../StatCard';
 
 // The cards above the Sales table: the sales the view and filters leave,
@@ -38,6 +40,25 @@ export function heldFor(days: number): string {
   if (days < 60) return `${days} day${days === 1 ? '' : 's'}`;
   if (days < 730) return `${Math.round(days / 30.44)} months`;
   return `${(days / 365.25).toFixed(1)} years`;
+}
+
+function metric(label: string, definition: string) {
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className="inline-flex max-w-full items-center gap-1 hover:text-foreground"
+        title={definition}
+        aria-label={`About ${label}`}
+      >
+        <span className="truncate">{label}</span>
+        <Info aria-hidden className="size-3 shrink-0" />
+      </PopoverTrigger>
+      <PopoverContent className="text-sm" aria-label={label}>
+        {definition}
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 export function SalesCards({
@@ -121,6 +142,9 @@ export function SalesCards({
       note={
         <>
           Totals for the filtered data below, in {c}.
+          {!pendingView &&
+            t.sold > 0 &&
+            ` Of ${t.sold} completed sales in these totals, gross covers ${t.grossCount}, net ${t.netCount}, profit ${t.profitCount} and ROI ${t.roiCount}. Profit excludes holding costs and does not confirm payment.`}
           {t.converted > 0 &&
             ` ${plural(t.converted, 'sale')} in ${t.convertedFrom.join(', ')} converted at ${
               t.converted === 1 ? 'its' : 'each'
@@ -138,7 +162,17 @@ export function SalesCards({
         size="sm"
         icon={pendingView ? Clock : Receipt}
         accentClass="text-violet-400"
-        label={pendingView ? 'Pending sales' : 'Sales'}
+        label={
+          pendingView
+            ? metric(
+                'Pending sales',
+                'Sales in progress or still awaiting transfer to the buyer.',
+              )
+            : metric(
+                'Sales',
+                'Completed and pending sales in this view. Cancelled sales are excluded.',
+              )
+        }
         // Finished and under way; cancelled ones aren't sales.
         value={[
           {
@@ -153,7 +187,10 @@ export function SalesCards({
           size="sm"
           icon={CircleDollarSign}
           accentClass="text-sky-400"
-          label="Gross"
+          label={metric(
+            'Gross',
+            'Full prices of completed sales before fees, including any unpaid installments.',
+          )}
           title={t.grossCount ? exact(t.gross) : undefined}
           value={[
             {
@@ -183,7 +220,10 @@ export function SalesCards({
           size="sm"
           icon={TriangleAlert}
           accentClass="text-amber-400"
-          label="Needs action"
+          label={metric(
+            'Needs action',
+            'Sales waiting for an authorization code or payee details from you.',
+          )}
           // An auth code or payee details for the market.
           value={(waiting.authCode + waiting.payee).toLocaleString()}
         />
@@ -193,7 +233,10 @@ export function SalesCards({
           size="sm"
           icon={ArrowRightLeft}
           accentClass="text-sky-400"
-          label="Awaiting transfer"
+          label={metric(
+            'Awaiting transfer',
+            'Sales waiting for the market to transfer the name or for the buyer to take it from your account.',
+          )}
           // At the market, or a name still in your account.
           value={(waiting.market + waiting.held).toLocaleString()}
         />
@@ -204,7 +247,10 @@ export function SalesCards({
           size="sm"
           icon={Gem}
           accentClass="text-sky-400"
-          label="Pending value"
+          label={metric(
+            'Pending value',
+            'Full prices of pending sales with a known price, before fees.',
+          )}
           value={value && c ? whole(value.toFixed(2)) : dash}
           title={value && c ? exact(value.toFixed(2)) : undefined}
         />
@@ -214,7 +260,10 @@ export function SalesCards({
           size="sm"
           icon={Wallet}
           accentClass="text-brand-400"
-          label="Net"
+          label={metric(
+            'Net',
+            'Market net or completed sale price minus fees. May include estimates and does not confirm payment.',
+          )}
           title={t.netCount ? exact(t.net) : undefined}
           value={[
             {
@@ -231,7 +280,10 @@ export function SalesCards({
           size="sm"
           icon={TrendingUp}
           accentClass="text-rose-400"
-          label="Profit"
+          label={metric(
+            'Profit',
+            'Net minus acquisition cost for completed sales, before renewals and other holding costs. ROI divides total profit by total acquisition cost for sales with positive cost and known net.',
+          )}
           title={t.profitCount ? exact(t.profit) : undefined}
           value={[
             {
@@ -250,7 +302,10 @@ export function SalesCards({
           size="sm"
           icon={Coins}
           accentClass="text-amber-400"
-          label="Fees"
+          label={metric(
+            'Fees',
+            'Recorded fees or market commissions on completed sales, including estimates marked with an asterisk.',
+          )}
           title={t.feesCount ? exact(t.fees) : undefined}
           value={[
             {
@@ -270,7 +325,10 @@ export function SalesCards({
           size="sm"
           icon={Wallet}
           accentClass="text-brand-400"
-          label="Expected net"
+          label={metric(
+            'Expected net',
+            'Market net or pending price minus fees, where available. Payment may still be outstanding.',
+          )}
           title={expected.known ? exact(expected.net.toFixed(2)) : undefined}
           value={[
             {
