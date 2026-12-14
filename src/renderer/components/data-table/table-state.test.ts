@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { paginate, rangeKeys, sortRows } from './table-state';
+import { paginate, rangeKeys, sortRows, uniqueKeys } from './table-state';
 
 describe('sortRows', () => {
   const rows = [{ v: 'b' }, { v: null }, { v: 'a' }, { v: '' }, { v: 'c' }] as {
@@ -60,5 +60,17 @@ describe('rangeKeys', () => {
   it('is null without an anchor in the table', () => {
     expect(rangeKeys(keys, null, 'b')).toBeNull();
     expect(rangeKeys(keys, 'z', 'b')).toBeNull();
+  });
+});
+
+describe('uniqueKeys', () => {
+  it('keeps unique keys and numbers each repeat', () => {
+    expect(uniqueKeys(['a:x.com', 'b:y.com', 'a:x.com', 'a:x.com'])).toEqual([
+      'a:x.com',
+      'b:y.com',
+      'a:x.com#1',
+      'a:x.com#2',
+    ]);
+    expect(uniqueKeys([])).toEqual([]);
   });
 });

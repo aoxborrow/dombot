@@ -202,7 +202,7 @@ async function driveBulk(jobId: string, seenResults: number): Promise<void> {
         };
         for (const l of progressListeners) l(p);
       }
-      seen = revived.results.length;
+      seen = Math.max(seen, revived.results.length);
       if (revived.status !== 'running') {
         for (const l of finishedListeners) l(revived);
         return;
@@ -256,6 +256,8 @@ export function createHttpApi(): DombotApi {
     getUpdaterState: m('getUpdaterState'),
     downloadUpdate: m('downloadUpdate'),
     installUpdate: m('installUpdate'),
+    // A self-hosted instance's log is the Worker's (wrangler tail).
+    showLogFile: async () => {},
     openExternal: async (url) => openExternalInBrowser(url),
     saveTextFile: async (content, suggestedName) =>
       saveTextFileInBrowser(content, suggestedName),
@@ -277,6 +279,8 @@ export function createHttpApi(): DombotApi {
     exportData: m('exportData'),
     importData: m('importData'),
     getPortfolioPricing: m('getPortfolioPricing'),
+    getRegistrarRenewalQuote: m('getRegistrarRenewalQuote'),
+    getExchangeRates: m('getExchangeRates'),
     getManualPrices: m('getManualPrices'),
     setManualPrice: m('setManualPrice'),
 
@@ -299,12 +303,14 @@ export function createHttpApi(): DombotApi {
       domainName,
       refresh = false,
       accountId,
+      cacheOnly,
     ) => {
       const d = await call<Partial<Domain> | null>('getDomainDetail', [
         registrar,
         domainName,
         refresh,
         accountId,
+        cacheOnly,
       ]);
       return d ? reviveDomain(d) : null;
     },
@@ -317,10 +323,11 @@ export function createHttpApi(): DombotApi {
     },
     getUrlForwarding: m('getUrlForwarding'),
     getEmailForwarding: m('getEmailForwarding'),
+    getTransferOut: m('getTransferOut'),
 
     startBulk: async (targets, op) => {
       const job = reviveJob(await call<BulkJob>('startBulk', [targets, op]))!;
-      void driveBulk(job.id, 0);
+      if (job.status === 'running') void driveBulk(job.id, job.results.length);
       return job;
     },
     cancelBulk: m('cancelBulk'),
@@ -395,6 +402,7 @@ export function createHttpApi(): DombotApi {
     getFolders: m('getFolders'),
     createFolder: m('createFolder'),
     updateFolder: m('updateFolder'),
+    reorderFolders: m('reorderFolders'),
     deleteFolder: m('deleteFolder'),
     assignFolder: m('assignFolder'),
 
@@ -407,16 +415,44 @@ export function createHttpApi(): DombotApi {
     importDomains: m('importDomains'),
     getImportedDomains: m('getImportedDomains'),
     updateImportedDomain: m('updateImportedDomain'),
-    getSalesDetails: m('getSalesDetails'),
-    setSalesDetails: m('setSalesDetails'),
     getListPrices: m('getListPrices'),
     setListPrices: m('setListPrices'),
+    getDomainSpellings: m('getDomainSpellings'),
+    setDomainSpellings: m('setDomainSpellings'),
+    getMarketCatalog: m('getMarketCatalog'),
+    listMarketAccounts: m('listMarketAccounts'),
+    connectMarketAccount: m('connectMarketAccount'),
+    renameMarketAccount: m('renameMarketAccount'),
+    linkMarketAccount: m('linkMarketAccount'),
+    setMarketVerification: m('setMarketVerification'),
+    setMarketAccountEnabled: m('setMarketAccountEnabled'),
+    getMarketCredentials: m('getMarketCredentials'),
+    saveMarketCredentials: m('saveMarketCredentials'),
+    removeMarketAccount: m('removeMarketAccount'),
+    syncMarketAccount: m('syncMarketAccount'),
+    getMarketListings: m('getMarketListings'),
+    getMarketSales: m('getMarketSales'),
+    getMarketTraffic: m('getMarketTraffic'),
+    getListingTrafficHistory: m('getListingTrafficHistory'),
+    writeMarketListings: m('writeMarketListings'),
+    pushMarketPrices: m('pushMarketPrices'),
+    startMarketBulk: m('startMarketBulk'),
+    advanceMarketBulk: m('advanceMarketBulk'),
+    cancelMarketBulk: m('cancelMarketBulk'),
+    deleteMarketListings: m('deleteMarketListings'),
+    relistMarketListings: m('relistMarketListings'),
+    refreshMarketListings: m('refreshMarketListings'),
+    requestMarketVerification: m('requestMarketVerification'),
+    setMarketSaleAuthCode: m('setMarketSaleAuthCode'),
+    sendMarketSaleMessage: m('sendMarketSaleMessage'),
+    getMarketListingDefaults: m('getMarketListingDefaults'),
+    setMarketListingDefaults: m('setMarketListingDefaults'),
     setSale: m('setSale'),
     getDomainEvents: m('getDomainEvents'),
-    setDispositions: m('setDispositions'),
     markSold: m('markSold'),
-    restoreOwned: m('restoreOwned'),
     setAlertsDismissed: m('setAlertsDismissed'),
+    setDeparturesDropped: m('setDeparturesDropped'),
+    setSaleTransferred: m('setSaleTransferred'),
     deleteUserEvent: m('deleteUserEvent'),
     deleteDomains: m('deleteDomains'),
     getRegistrationQuote: m('getRegistrationQuote'),

@@ -2,9 +2,8 @@ import { domainKey } from './account-key';
 import { CURRENCIES, isCurrencyCode } from './currencies';
 import { toCsv } from './csv';
 import { isIdn, toAscii, toUnicode } from './domain-name';
-import { reportsPrivacy } from './domain-ops';
+import { reportsLock, reportsPrivacy } from './domain-ops';
 import {
-  builtInFolderName,
   type ListPrice,
   type Domain,
   type DomainPurchase,
@@ -38,8 +37,13 @@ export interface DomainCsvContext {
    * Archive names, which have no pricing entry, keep theirs.
    */
   manualPrices: Record<string, RenewalPriceInput>;
-  /** Why a name is in Archive, or null while you own it. */
-  archiveLabel: (name: string) => ArchiveLabel | null;
+  /** `toAscii(name)` → your capitalization (`DomBot.ai`). */
+  spellings?: Record<string, string>;
+  /**
+   * The Status a row exports: its Archive label, `sold` for a sale awaiting
+   * transfer (so the file imports the sale back), or null for Owned.
+   */
+  statusOf: (row: Domain) => ArchiveLabel | null;
   /** The account a row comes from, as DomBot names it ("Dynadot #2"). */
   accountName: (row: Domain) => string;
   /** For "Days until expiry"; defaults to now. */
@@ -66,8 +70,9 @@ export interface DomainCsvColumn {
 
 const STATUS: Record<ArchiveLabel, string> = {
   sold: 'Sold',
+  deleted: 'Deleted',
+  expired: 'Expired',
   dropped: 'Dropped',
-  archived: 'Archived',
   removed: 'Removed',
 };
 
@@ -106,17 +111,24 @@ const manualPrice = (r: NameRow) => r.ctx.manualPrices[r.key];
 
 /** The columns, in file order (see the plan's "Columns" table). */
 export const DOMAIN_CSV_COLUMNS: DomainCsvColumn[] = [
-  { header: 'Domain', importable: true, value: (r) => r.key },
+  // Your capitalization, which the importer reads back: in Domain for an
+  // ASCII name, in IDN for one only Unicode can spell.
+  {
+    header: 'Domain',
+    importable: true,
+    value: (r) => (isIdn(r.key) ? r.key : (r.ctx.spellings?.[r.key] ?? r.key)),
+  },
   {
     header: 'IDN',
     importable: true,
-    value: (r) => (isIdn(r.key) ? toUnicode(r.key) : ''),
+    value: (r) =>
+      isIdn(r.key) ? (r.ctx.spellings?.[r.key] ?? toUnicode(r.key)) : '',
   },
   {
     header: 'Status',
     importable: true,
     value: (r) => {
-      const label = r.ctx.archiveLabel(r.key);
+      const label = r.ctx.statusOf(r.domain);
       return label ? STATUS[label] : 'Owned';
     },
   },
@@ -126,11 +138,7 @@ export const DOMAIN_CSV_COLUMNS: DomainCsvColumn[] = [
     value: (r) => {
       const id = r.ctx.assignments[r.key];
       if (!id) return '';
-      return (
-        builtInFolderName(id) ??
-        r.ctx.folders.find((f) => f.id === id)?.name ??
-        ''
-      );
+      return r.ctx.folders.find((f) => f.id === id)?.name ?? '';
     },
   },
   {
@@ -290,7 +298,10 @@ export const DOMAIN_CSV_COLUMNS: DomainCsvColumn[] = [
   {
     header: 'Locked',
     importable: false,
-    value: (r) => (fromRegistrar(r) ? yesNo(r.domain.locked) : ''),
+    value: (r) =>
+      fromRegistrar(r) && reportsLock(r.domain.registrar)
+        ? yesNo(r.domain.locked)
+        : '',
   },
   {
     header: 'Privacy',

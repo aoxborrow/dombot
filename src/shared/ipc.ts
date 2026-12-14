@@ -1,4 +1,3 @@
-import type { SalesDetails } from './sales-details';
 /**
  * Shared IPC contract used by both the main process and the renderer (via the
  * preload bridge). Keeping channel names and payload/return types in one place
@@ -6,15 +5,32 @@ import type { SalesDetails } from './sales-details';
  */
 
 import type { ReleaseFeed } from './releases';
+import type { RateRows } from './exchange-rates';
 import type {
   Domain as ProviderDomain,
   ConnectionResult,
   DomainForward,
+  DomainForwardHttps,
   EmailForward,
   RegistrarName,
+  TransferOutStatus,
 } from '@aoxborrow/registrar-client';
 import type { NumberFormatId } from './money';
 import type { DomainEvent } from './domain-events';
+import type {
+  MarketAccountView,
+  MarketBulkJob,
+  MarketBulkOp,
+  MarketBulkTarget,
+  MarketId,
+  MarketInfo,
+  MarketListing,
+  MarketListingChange,
+  MarketSale,
+  ListingTrafficHistory,
+  MarketTraffic,
+  MarketWriteResult,
+} from './markets';
 
 export type { DomainEvent, DomainNote } from './domain-events';
 
@@ -33,6 +49,16 @@ export interface RegistrarAccount {
   trackedSince?: number;
 }
 
+/**
+ * What `connectRegistrarAccount` answers: the new account, or why the
+ * registrar turned the credentials down, with its HTTP status when it gave one
+ * (Dynadot's 401 for a key that isn't active yet). A value rather than a
+ * thrown error, so the status survives IPC and HTTP. Bad input still rejects.
+ */
+export type ConnectRegistrarResult =
+  | { success: true; account: RegistrarAccount }
+  | { success: false; message: string; status?: number };
+
 /** Where a Domain row comes from (see `Domain.source`). */
 export type DomainSource = 'registrar' | 'imported';
 
@@ -40,8 +66,8 @@ export type Domain = ProviderDomain & {
   accountId?: string;
   accountLabel?: string;
   /**
-   * Set on a row DomBot kept after the name left the registrar (Sold, Dropped,
-   * or Archive). It is not at the registrar, so registrar actions do not apply.
+   * Set on a row DomBot kept after the name left your accounts (Archive). It
+   * is not at the registrar, so registrar actions do not apply.
    */
   departed?: boolean;
   /**
@@ -114,6 +140,8 @@ export interface ProxySettings {
     /** The registrar has other saved accounts, proxied or not. */
     hasSiblings: boolean;
   }[];
+  /** Market accounts on their own key that use the proxy. */
+  marketUsers: { accountId: string; market: MarketId; label: string }[];
 }
 
 /** The address the internet saw for a request sent through the proxy. */
@@ -125,26 +153,28 @@ export interface ProxyTestResult {
 
 /** Channel identifiers for `ipcRenderer.invoke` / `ipcMain.handle`. */
 export const IpcChannels = {
-  getSalesDetails: 'salesDetails:list',
-  setSalesDetails: 'salesDetails:set',
   ping: 'app:ping',
   getAppInfo: 'app:getAppInfo',
   getReleaseFeed: 'app:getReleaseFeed',
   getUpdaterState: 'app:getUpdaterState',
   downloadUpdate: 'app:downloadUpdate',
   installUpdate: 'app:installUpdate',
+  showLogFile: 'app:showLogFile',
   listPortfolio: 'registrar:listPortfolio',
   getDomainDetail: 'registrar:getDomainDetail',
   applyDomainOp: 'domain:apply',
   getUrlForwarding: 'domain:getUrlForwarding',
   getEmailForwarding: 'domain:getEmailForwarding',
+  getTransferOut: 'domain:getTransferOut',
   startBulk: 'bulk:start',
   cancelBulk: 'bulk:cancel',
   getBulkJob: 'bulk:get',
   stepBulk: 'bulk:step',
   getPortfolioPricing: 'pricing:getPortfolio',
+  getRegistrarRenewalQuote: 'pricing:getRegistrarRenewalQuote',
   getManualPrices: 'pricing:getManualPrices',
   setManualPrice: 'pricing:setManualPrice',
+  getExchangeRates: 'rates:get',
   openExternal: 'app:openExternal',
   saveTextFile: 'app:saveTextFile',
   exportData: 'data:export',
@@ -174,6 +204,7 @@ export const IpcChannels = {
   getFolders: 'folders:list',
   createFolder: 'folders:create',
   updateFolder: 'folders:update',
+  reorderFolders: 'folders:reorder',
   deleteFolder: 'folders:delete',
   assignFolder: 'folders:assign',
   getSettings: 'settings:get',
@@ -188,11 +219,41 @@ export const IpcChannels = {
   updateImportedDomain: 'importedDomains:update',
   getListPrices: 'listPrices:list',
   setListPrices: 'listPrices:set',
+  getDomainSpellings: 'spellings:list',
+  setDomainSpellings: 'spellings:set',
+  getMarketCatalog: 'markets:catalog',
+  listMarketAccounts: 'markets:listAccounts',
+  connectMarketAccount: 'markets:connectAccount',
+  linkMarketAccount: 'markets:linkAccount',
+  renameMarketAccount: 'markets:renameAccount',
+  setMarketVerification: 'markets:setVerification',
+  setMarketAccountEnabled: 'markets:setEnabled',
+  getMarketCredentials: 'markets:getCredentials',
+  saveMarketCredentials: 'markets:saveCredentials',
+  removeMarketAccount: 'markets:removeAccount',
+  syncMarketAccount: 'markets:syncAccount',
+  getMarketListings: 'markets:listings',
+  getMarketSales: 'markets:sales',
+  getMarketTraffic: 'markets:traffic',
+  getListingTrafficHistory: 'markets:listingTrafficHistory',
+  writeMarketListings: 'markets:writeListings',
+  pushMarketPrices: 'markets:pushPrices',
+  deleteMarketListings: 'markets:deleteListings',
+  relistMarketListings: 'markets:relist',
+  refreshMarketListings: 'markets:refreshListings',
+  requestMarketVerification: 'markets:requestVerification',
+  startMarketBulk: 'markets:bulkStart',
+  advanceMarketBulk: 'markets:bulkAdvance',
+  cancelMarketBulk: 'markets:bulkCancel',
+  setMarketSaleAuthCode: 'markets:saleAuthCode',
+  sendMarketSaleMessage: 'markets:saleMessage',
+  getMarketListingDefaults: 'markets:getDefaults',
+  setMarketListingDefaults: 'markets:setDefaults',
   getDomainEvents: 'domainEvents:list',
-  setDispositions: 'domainEvents:setDispositions',
   markSold: 'domainEvents:markSold',
-  restoreOwned: 'domainEvents:restoreOwned',
   setAlertsDismissed: 'domainEvents:setAlertsDismissed',
+  setDeparturesDropped: 'domainEvents:setDeparturesDropped',
+  setSaleTransferred: 'domainEvents:setSaleTransferred',
   deleteUserEvent: 'domainEvents:deleteUserEvent',
   deleteDomains: 'domainEvents:deleteDomains',
   getRegistrationQuote: 'pricing:registrationQuote',
@@ -241,6 +302,8 @@ export interface AppInfo {
   /** `process.platform` on desktop ('darwin', 'win32', 'linux', …); 'web'
    *  for a self-hosted browser instance. */
   platform: string;
+  /** Desktop: the log file's path (Settings → About), when it's running. */
+  logFile?: string;
 }
 
 /** The desktop app's update-on-click progress (Settings → About). */
@@ -292,7 +355,8 @@ export type CredentialValues = Record<string, string>;
  */
 export interface AppSettings {
   /**
-   * Background portfolio-sync interval in minutes; `0` disables auto-sync.
+   * Background sync interval for every registrar and market account, in
+   * minutes; `0` disables auto-sync.
    * Applied live when changed. See services/auto-sync.ts. `DOMBOT_SYNC_INTERVAL_MINUTES`,
    * when set, overrides this (a dev/testing escape hatch).
    */
@@ -379,6 +443,8 @@ export interface DomainPurchase {
   saleDate?: string | null;
   saleAmount?: string | null;
   saleCurrency?: string | null;
+  /** The sale's fees, in `saleCurrency`; null when unknown. */
+  saleFees?: string | null;
 }
 
 /** One purchase record to save or import. `domainName` is not stored on the record. */
@@ -406,14 +472,31 @@ export interface OwnershipItem {
 
 export interface SaleInput {
   domainName: string;
+  /** The `sold` event to edit, for a sale before the latest (a buyback). */
+  eventId?: string;
   saleDate: string | null;
   amount: string | null;
   currency: string | null;
+  /** Fees, in `currency`; blank is unknown. Omitted keeps what's stored. */
+  fees?: string | null;
   notes: string;
   /** The sync `removed` alert this answers; closes it. */
   resolves?: string;
   /** Mark as Sold: record the sale even with no date or amount (dated today). */
   mark?: boolean;
+}
+
+/** Your capitalization of a name (shared/domain-spelling.ts); null clears it. */
+export interface DomainSpellingInput {
+  domainName: string;
+  spelling: string | null;
+}
+
+/** After a capitalization change: every spelling, and markets that refused it. */
+export interface DomainSpellingsResult {
+  spellings: Record<string, string>;
+  /** A market listing that couldn't take the new capitalization. */
+  marketErrors: { name: string; market: string; message: string }[];
 }
 
 /**
@@ -451,10 +534,17 @@ export interface ImportRow {
   line: number;
   /** `toAscii(name)`. */
   domain: string;
-  status?: 'owned' | 'sold' | 'dropped' | 'archived' | 'removed';
-  /** A folder name; "Hidden" is the built-in one. */
+  /**
+   * `sold` records a sale. `ignored`: a word for a state DomBot works out
+   * from the expiry date (Expired, Dropped, …), kept only to warn when the
+   * row has no expiry. Owned and a blank cell write nothing.
+   */
+  status?: 'sold' | 'ignored';
+  /** A folder name. */
   folder?: string;
   notes?: string;
+  /** The name as typed, when it has capitals: becomes your capitalization. */
+  spelling?: string;
   registration?: {
     /** A registrar id DomBot knows. */
     registrar?: string;
@@ -523,6 +613,9 @@ export interface RegistrarConfigField {
   type: 'text' | 'password' | 'select';
   required: boolean;
   options?: string[];
+  /** Shown in the form's collapsed Optional section. Those settings only work
+   *  together, so filling in one makes them all required. */
+  section?: 'optional';
 }
 
 /**
@@ -532,6 +625,13 @@ export interface RegistrarConfigField {
  * configured-but-not-connected / connected) and the status-bar pill.
  */
 export interface RegistrarSync {
+  /** Persisted Dynadot inventory rate-limit recovery. Cleared on success;
+   * scheduled retries stop after three failures until the owner retries. */
+  recovery?: {
+    state: 'deferred' | 'failed';
+    attempts: number;
+    retryAt: number;
+  };
   /** Last SUCCESSFUL domain sync (ms epoch), or null if it never succeeded. */
   lastSyncedAt: number | null;
   /** Error from the most recent sync attempt, or null when it succeeded. */
@@ -629,6 +729,15 @@ export interface RenewalPricing {
   renewal: number | null;
   currency: string;
   source: PriceSource;
+  /** The displayed estimate can be checked with a per-domain registrar read. */
+  canCheckQuote?: true;
+}
+
+/** A per-domain renewal price returned by an explicit registrar check. */
+export interface RegistrarRenewalQuote {
+  renewal: number;
+  currency: string;
+  checkedAt: number;
 }
 
 // ── Domain operations ───────────────────────────────────────────────────────
@@ -646,13 +755,23 @@ export interface UrlForwardInput {
   /** Destination URL. */
   url: string;
   type: 'temporary' | 'permanent';
+  /** Whether the source host answers on HTTPS. Unset keeps the rule's current
+   *  mode; only some registrars accept a value (see registrar-client). */
+  https?: DomainForwardHttps;
 }
 
 export type DomainOp =
   | { kind: 'autoRenew'; enabled: boolean }
   | { kind: 'privacy'; enabled: boolean }
   | { kind: 'lock'; locked: boolean }
-  | { kind: 'nameservers'; nameservers: string[] }
+  | {
+      kind: 'nameservers';
+      /** The full set to write; empty with `registrarDefault`. */
+      nameservers: string[];
+      /** Put the domain back on its registrar's own default nameservers
+       *  (registrar-client `resetNameservers`), whatever their hosts are. */
+      registrarDefault?: boolean;
+    }
   | {
       kind: 'urlForwarding';
       forwards: UrlForwardInput[];
@@ -666,9 +785,34 @@ export type DomainOp =
       skipIfExisting?: boolean;
     }
   | { kind: 'authCode' }
-  | { kind: 'renew'; years: number };
+  | { kind: 'renew'; years: number }
+  /** Release a pending transfer-out (see `DomainTransferOut`) now. */
+  | { kind: 'approveTransfer' }
+  /**
+   * Add TXT records at the name's root (TTL 3600), keeping every other
+   * record, in one write: Ownership verification TXT…, one value per market
+   * account. Skipped when the name's DNS isn't at its registrar, or every
+   * record is already there.
+   */
+  | { kind: 'txtRecords'; values: string[] };
 
 export type DomainOpKind = DomainOp['kind'];
+
+/**
+ * A domain's outbound transfer as its registrar reports it: the request the
+ * gaining registrar made with the auth code. While it's `pending` the
+ * registrar holds the name for the owner to answer (Dynadot five days)
+ * before letting it go on its own. Dates are ISO timestamps.
+ */
+export interface DomainTransferOut {
+  status: TransferOutStatus;
+  /** The registrar's own label for it. */
+  rawStatus: string;
+  requestedAt: string | null;
+  /** When the request lapses or the registrar releases it unanswered. */
+  expiresAt: string | null;
+  completedAt: string | null;
+}
 
 export interface DomainTarget {
   accountId?: string;
@@ -718,6 +862,8 @@ export interface BulkJob {
   op: DomainOp;
   status: 'running' | 'done' | 'cancelled';
   total: number;
+  /** Targets still queued or in flight. Older hosts may omit this. */
+  outstandingTargets?: DomainTarget[];
   /** Results so far, in completion order. */
   results: DomainOpResult[];
   counts: Record<DomainOpStatus, number>;
@@ -817,42 +963,6 @@ export const FOLDER_COLORS: FolderColor[] = [
   'pink',
 ];
 
-/**
- * The built-in Hidden folder: names you still own but don't want in the usual
- * list (personal names, expiring ones you're letting go). Not stored in the
- * folders list and has no color, but a valid assignment target; like any
- * folder, a name is in it or in one other folder, never both. Hidden names
- * stay out of Owned until the folder filter selects Hidden.
- *
- * Before the domain history work the same idea was the Archive folder
- * (`'__archive__'`, and before that `'__hidden__'`); migration 2 moves those
- * assignments here. Archive is now an ownership action, not a folder.
- */
-export const HIDDEN_FOLDER_ID = '__hidden__';
-
-/** "Hidden" for the built-in folder; null for a user folder or no folder. */
-export function builtInFolderName(
-  id: string | null | undefined,
-): string | null {
-  return id === HIDDEN_FOLDER_ID ? 'Hidden' : null;
-}
-
-/** True for the built-in Hidden folder. */
-export function isHiddenFolder(id: string | null | undefined): boolean {
-  return id === HIDDEN_FOLDER_ID;
-}
-
-/**
- * Future per-folder configuration that cascades to the folder's domains. Kept
- * as an optional bag so new keys are purely additive; empty/absent today. The
- * motivating case is `forSale` — not yet acted on anywhere.
- */
-export interface FolderSettings {
-  /** Marks the folder's domains as listed for sale. Groundwork only. */
-  forSale?: boolean;
-  // future: autoRenew?: boolean; nameserverProfile?: string; ...
-}
-
 /** A user-defined folder for organizing domains (name, description, color). */
 export interface Folder {
   /** Stable id (crypto.randomUUID() in main). */
@@ -861,8 +971,6 @@ export interface Folder {
   /** Short, may be empty. */
   description: string;
   color: FolderColor;
-  /** Per-folder config; absent until a feature uses it. */
-  settings?: FolderSettings;
 }
 
 /** Fields a caller supplies when creating a folder (id is assigned in main). */
@@ -874,7 +982,7 @@ export interface FolderInput {
 
 /** A patch to an existing folder — any subset of its editable fields. */
 export type FolderPatch = Partial<
-  Pick<Folder, 'name' | 'description' | 'color' | 'settings'>
+  Pick<Folder, 'name' | 'description' | 'color'>
 >;
 
 /**
@@ -894,11 +1002,6 @@ export interface FoldersSnapshot {
  * methods here and they become type-checked on both sides of the bridge.
  */
 export interface DombotApi {
-  getSalesDetails: () => Promise<Record<string, SalesDetails>>;
-  setSalesDetails: (
-    id: string,
-    details: SalesDetails,
-  ) => Promise<Record<string, SalesDetails>>;
   ping: () => Promise<string>;
   getAppInfo: () => Promise<AppInfo>;
   /**
@@ -913,6 +1016,8 @@ export interface DombotApi {
   downloadUpdate: () => Promise<UpdaterState>;
   /** Quit and relaunch into the downloaded release. */
   installUpdate: () => Promise<void>;
+  /** Desktop: select the log file in Finder / Explorer. */
+  showLogFile: () => Promise<void>;
   /** Open a URL in the user's default browser. */
   openExternal: (url: string) => Promise<void>;
   /**
@@ -944,6 +1049,12 @@ export interface DombotApi {
    *  Computed locally (base rates + TLD rates + Sync-captured quotes +
    *  manual overrides). */
   getPortfolioPricing: () => Promise<Record<string, RenewalPricing>>;
+  getRegistrarRenewalQuote: (
+    target: DomainTarget,
+  ) => Promise<RegistrarRenewalQuote | null>;
+  /** The exchange rates fetched since the shipped archive, keyed by month or
+   *  day; convert with `ExchangeRates` (docs/exchange-rates.md). */
+  getExchangeRates: () => Promise<RateRows>;
   /** Every manual renewal price, keyed by the normalized domain name, for
    *  names you own or not (the CSV export reads Archive names' prices here). */
   getManualPrices: () => Promise<Record<string, RenewalPriceInput>>;
@@ -974,13 +1085,15 @@ export interface DombotApi {
    * Best-available per-domain detail (nameservers/privacy/lock) to merge over
    * the list summary — a partial, or `null` when nothing could be resolved.
    * With `refresh` false, a fresh-enough cached partial is served without a
-   * network call; otherwise it re-fetches and updates the cache.
+   * network call; otherwise it re-fetches and updates the cache. `cacheOnly`
+   * never calls out: the fresh cached partial, or null.
    */
   getDomainDetail: (
     registrar: RegistrarName,
     domainName: string,
     refresh?: boolean,
     accountId?: string,
+    cacheOnly?: boolean,
   ) => Promise<Partial<Domain> | null>;
   /**
    * Apply one domain operation (toggle a flag, replace nameservers/forwarding,
@@ -997,6 +1110,9 @@ export interface DombotApi {
   getUrlForwarding: (target: DomainTarget) => Promise<DomainForward[]>;
   /** A domain's current email forwarding rules, read live (not cached). */
   getEmailForwarding: (target: DomainTarget) => Promise<EmailForward[]>;
+  /** A domain's latest outbound transfer, read live (not cached); null when
+   *  there is none. Rejects when the registrar can't report one. */
+  getTransferOut: (target: DomainTarget) => Promise<DomainTransferOut | null>;
 
   // Bulk jobs
   /** Start applying `op` to every target. Rejects if a job is already running.
@@ -1021,7 +1137,7 @@ export interface DombotApi {
     label?: string,
     /** Route the new account through the fixed IP proxy (and test it that way). */
     useProxy?: boolean,
-  ) => Promise<RegistrarAccount>;
+  ) => Promise<ConnectRegistrarResult>;
   createRegistrarAccount: (
     name: RegistrarName,
     label: string,
@@ -1090,6 +1206,8 @@ export interface DombotApi {
   createFolder: (input: FolderInput) => Promise<Folder>;
   /** Patch a folder's editable fields. */
   updateFolder: (id: string, patch: FolderPatch) => Promise<void>;
+  /** Put the folders in this order (folder ids), the order every list shows. */
+  reorderFolders: (ids: string[]) => Promise<void>;
   /** Delete a folder and drop every assignment pointing at it. */
   deleteFolder: (id: string) => Promise<void>;
   /** Assign a domain to a folder, or unassign it with a null folderId. */
@@ -1144,36 +1262,168 @@ export interface DombotApi {
     inputs: ListPriceInput[],
   ) => Promise<Record<string, ListPrice>>;
 
+  // Capitalization (keyed by domain name; any name, synced or imported)
+  /** Every name's capitalization, keyed by the normalized domain name. */
+  getDomainSpellings: () => Promise<Record<string, string>>;
+  /**
+   * Set or clear capitalizations in one write, then send them to the markets
+   * that list the names and show buyers a capitalized name.
+   */
+  setDomainSpellings: (
+    inputs: DomainSpellingInput[],
+  ) => Promise<DomainSpellingsResult>;
+
+  // Markets (docs/markets.md). Account changes return every account after.
+  /** The markets DomBot supports, for Settings → Markets. */
+  getMarketCatalog: () => Promise<MarketInfo[]>;
+  listMarketAccounts: () => Promise<MarketAccountView[]>;
+  /**
+   * Tests the credentials, saves the account, then syncs it. A market on a
+   * registrar's API (`MarketInfo.registrar`) takes the registrar account
+   * whose key it uses instead of credentials. `useProxy` is for an account
+   * on its own key.
+   */
+  connectMarketAccount: (
+    market: MarketId,
+    credentials: Record<string, string>,
+    label?: string,
+    registrarAccountId?: string | null,
+    useProxy?: boolean,
+  ) => Promise<MarketAccountView[]>;
+  /** Switch an account to a registrar account's key, dropping its own. */
+  linkMarketAccount: (
+    accountId: string,
+    registrarAccountId: string,
+  ) => Promise<MarketAccountView[]>;
+  renameMarketAccount: (
+    accountId: string,
+    label: string,
+  ) => Promise<MarketAccountView[]>;
+  /**
+   * Save an account's Ownership Verification ID, read out of the value
+   * pasted (blank clears it). Rejects a value that isn't the market's,
+   * saying what to copy.
+   */
+  setMarketVerification: (
+    accountId: string,
+    pasted: string,
+  ) => Promise<MarketAccountView[]>;
+  /** Turning an account on syncs it. */
+  setMarketAccountEnabled: (
+    accountId: string,
+    enabled: boolean,
+  ) => Promise<MarketAccountView[]>;
+  getMarketCredentials: (accountId: string) => Promise<Record<string, string>>;
+  /** Tests the new credentials, saves them, then syncs. */
+  saveMarketCredentials: (
+    accountId: string,
+    credentials: Record<string, string>,
+    useProxy?: boolean,
+  ) => Promise<MarketAccountView[]>;
+  removeMarketAccount: (accountId: string) => Promise<MarketAccountView[]>;
+  /** One account, or every enabled one when `accountId` is left out. */
+  syncMarketAccount: (accountId?: string) => Promise<MarketAccountView[]>;
+  /** Synced listings of enabled market accounts. */
+  getMarketListings: () => Promise<MarketListing[]>;
+  /** Every recorded market sale, newest first. */
+  getMarketSales: () => Promise<MarketSale[]>;
+  /** Account views and leads by day, and each listed name's totals. */
+  getMarketTraffic: () => Promise<MarketTraffic>;
+  getListingTrafficHistory: (names: string[]) => Promise<ListingTrafficHistory>;
+  /** List or update names on a market account; only the fields given change. */
+  writeMarketListings: (
+    accountId: string,
+    changes: MarketListingChange[],
+  ) => Promise<MarketWriteResult[]>;
+  /** Make the market's prices match DomBot's asking prices for these names. */
+  pushMarketPrices: (
+    accountId: string,
+    names: string[],
+  ) => Promise<MarketWriteResult[]>;
+  deleteMarketListings: (
+    accountId: string,
+    names: string[],
+  ) => Promise<MarketWriteResult[]>;
+  relistMarketListings: (
+    accountId: string,
+    names: string[],
+    mode?: 'RESYNC' | 'REACTIVATE',
+  ) => Promise<MarketWriteResult[]>;
+  /**
+   * Re-read these names' listings on every enabled market account (Refresh
+   * on Domains). `failed` names the accounts that couldn't be read.
+   */
+  refreshMarketListings: (names: string[]) => Promise<{ failed: string[] }>;
+  /**
+   * Recheck ownership: ask the market to check these listed names now
+   * (Afternic's relist, Atom's verify DNS). Changes no DNS.
+   */
+  requestMarketVerification: (
+    accountId: string,
+    names: string[],
+  ) => Promise<MarketWriteResult[]>;
+  /**
+   * Start a market bulk job, for writes too large to wait on (markets that
+   * write one name per call). One at a time; runs beside registrar jobs.
+   */
+  startMarketBulk: (
+    targets: MarketBulkTarget[],
+    op: MarketBulkOp,
+  ) => Promise<MarketBulkJob>;
+  /**
+   * The market job's progress. On a host that doesn't drive jobs itself
+   * (web), each call also runs it for a few seconds; poll it.
+   */
+  advanceMarketBulk: () => Promise<MarketBulkJob | null>;
+  cancelMarketBulk: (jobId: string) => Promise<void>;
+  /** Send a sale its auth code; without one, DomBot gets it from the registrar. */
+  setMarketSaleAuthCode: (
+    accountId: string,
+    saleId: string,
+    authCode?: string,
+  ) => Promise<{ name: string; fetched: boolean }>;
+  sendMarketSaleMessage: (
+    accountId: string,
+    saleId: string,
+    message: string,
+  ) => Promise<void>;
+  getMarketListingDefaults: (
+    accountId: string,
+  ) => Promise<Record<string, unknown>>;
+  setMarketListingDefaults: (
+    accountId: string,
+    settings: Record<string, unknown>,
+  ) => Promise<void>;
+
   // Domain history (docs/storage-model.md). Each change returns the whole log.
   /** Every domain event, oldest first. */
   getDomainEvents: () => Promise<DomainEvent[]>;
-  /**
-   * Mark names Dropped or Archived on `date` (blank: today). Each `resolves`
-   * closes the alert it answers.
-   */
-  setDispositions: (
-    items: OwnershipItem[],
-    type: 'dropped' | 'archived',
-    date?: string | null,
-  ) => Promise<DomainEvent[]>;
   /** Mark names Sold with no price, dated `date` (blank: today). */
   markSold: (
     items: OwnershipItem[],
     date?: string | null,
   ) => Promise<DomainEvent[]>;
-  /**
-   * "Move back to Owned": undo each name's Sold, Dropped, or Archived event.
-   * Names only removed by their registrar are skipped.
-   */
-  restoreOwned: (domainNames: string[]) => Promise<DomainEvent[]>;
   /** Acknowledge sync alerts with no action, or bring them back. */
   setAlertsDismissed: (
     ids: string[],
     dismissed: boolean,
   ) => Promise<DomainEvent[]>;
+  /** Mark departures dropped (no money came back), or not after all. */
+  setDeparturesDropped: (
+    ids: string[],
+    dropped: boolean,
+  ) => Promise<DomainEvent[]>;
+  /** Mark a sale's name handed over to the buyer, or not after all. */
+  setSaleTransferred: (
+    id: string,
+    transferred: boolean,
+  ) => Promise<DomainEvent[]>;
   /** Undo one of your own events. Sync events can't be deleted. */
   deleteUserEvent: (id: string) => Promise<DomainEvent[]>;
-  /** Delete everything DomBot holds about each name. */
+  /**
+   * Delete everything DomBot holds about each name no connected account
+   * holds (imported and Archive names).
+   */
   deleteDomains: (domainNames: string[]) => Promise<DomainEvent[]>;
   /** This registrar's registration fee for a name that just arrived. */
   getRegistrationQuote: (

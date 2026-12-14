@@ -21,6 +21,7 @@ import {
   type RequestOptions,
   type TldPricing,
   type TransferDomainInput,
+  type TransferOut,
 } from '@aoxborrow/registrar-client';
 import { getBaseRenewal } from '../services/base-pricing';
 
@@ -56,6 +57,8 @@ export interface DemoDomainRecord {
   domainForwards: DomainForward[];
   dnssec: DnssecStatus;
   authCode: string;
+  /** The buyer's registrar asking for the name; absent when nobody has. */
+  transferOut?: TransferOut;
 }
 
 const MS_PER_YEAR = 365.25 * 24 * 60 * 60 * 1000;
@@ -289,6 +292,55 @@ export class DemoRegistrar implements Registrar {
     );
   }
 
+  getTransferOut(
+    domainName: string,
+    opts?: RequestOptions,
+  ): Promise<TransferOut | null> {
+    return this.call('getTransferOut', opts, () => {
+      const t = this.record(domainName).transferOut;
+      return t ? { ...t } : null;
+    });
+  }
+
+  approveTransferOut(
+    domainName: string,
+    opts?: RequestOptions,
+  ): Promise<OperationResult> {
+    return this.call('approveTransferOut', opts, () =>
+      this.answerTransferOut(domainName, true),
+    );
+  }
+
+  rejectTransferOut(
+    domainName: string,
+    opts?: RequestOptions,
+  ): Promise<OperationResult> {
+    return this.call('rejectTransferOut', opts, () =>
+      this.answerTransferOut(domainName, false),
+    );
+  }
+
+  // The answer sticks; the name stays put until a sync would see it gone.
+  private answerTransferOut(
+    domainName: string,
+    approve: boolean,
+  ): OperationResult {
+    const record = this.record(domainName);
+    if (record.transferOut?.status !== 'pending')
+      return {
+        success: false,
+        message: `No transfer-out of ${domainName} to answer`,
+      };
+    record.transferOut = {
+      ...record.transferOut,
+      status: approve ? 'approved' : 'rejected',
+      rawStatus: approve ? 'Approved' : 'Denied',
+    };
+    return this.ok(
+      `Transfer of ${domainName} ${approve ? 'approved' : 'rejected'}`,
+    );
+  }
+
   getDnssec(domainName: string, opts?: RequestOptions): Promise<DnssecStatus> {
     return this.call('getDnssec', opts, () => {
       const d = this.record(domainName).dnssec;
@@ -414,6 +466,16 @@ export class DemoRegistrar implements Registrar {
     });
   }
 
+  resetNameservers(
+    domainName: string,
+    opts?: RequestOptions,
+  ): Promise<OperationResult> {
+    return this.call('resetNameservers', opts, () => {
+      this.record(domainName).nameservers = defaultNameservers(this.name);
+      return this.ok('Nameservers reset to registrar defaults');
+    });
+  }
+
   lockDomain(
     domainName: string,
     opts?: RequestOptions,
@@ -519,6 +581,7 @@ export function defaultNameservers(registrar: RegistrarName): string[] {
     namebright: ['ns1.namebrightdns.com', 'ns2.namebrightdns.com'],
     namecheap: ['dns1.registrar-servers.com', 'dns2.registrar-servers.com'],
     namecom: ['ns1.name.com', 'ns2.name.com', 'ns3.name.com', 'ns4.name.com'],
+    namefi: ['ns3.namefi.io', 'ns4.namefi.io'],
     namesilo: ['ns1.dnsowl.com', 'ns2.dnsowl.com', 'ns3.dnsowl.com'],
     porkbun: [
       'curitiba.ns.porkbun.com',
@@ -527,6 +590,7 @@ export function defaultNameservers(registrar: RegistrarName): string[] {
       'salvador.ns.porkbun.com',
     ],
     spaceship: ['launch1.spaceship.net', 'launch2.spaceship.net'],
+    unstoppable: ['ns1.unstoppabledomains.com', 'ns2.unstoppabledomains.com'],
   };
   return [...table[registrar]];
 }

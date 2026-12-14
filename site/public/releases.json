@@ -3,6 +3,231 @@
     {
       "assets": [
         {
+          "name": "dombot-2.2.2-full.nupkg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.2/dombot-2.2.2-full.nupkg"
+        },
+        {
+          "name": "DomBot-2.2.2-mac-arm64.dmg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.2/DomBot-2.2.2-mac-arm64.dmg"
+        },
+        {
+          "name": "DomBot-2.2.2-mac-intel-x64.dmg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.2/DomBot-2.2.2-mac-intel-x64.dmg"
+        },
+        {
+          "name": "DomBot-2.2.2.Setup.exe",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.2/DomBot-2.2.2.Setup.exe"
+        },
+        {
+          "name": "DomBot-darwin-arm64-2.2.2.zip",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.2/DomBot-darwin-arm64-2.2.2.zip"
+        },
+        {
+          "name": "DomBot-darwin-x64-2.2.2.zip",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.2/DomBot-darwin-x64-2.2.2.zip"
+        },
+        {
+          "name": "dombot-linux-amd64-2.2.2.deb",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.2/dombot-linux-amd64-2.2.2.deb"
+        },
+        {
+          "name": "dombot-linux-x86_64-2.2.2.rpm",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.2/dombot-linux-x86_64-2.2.2.rpm"
+        },
+        {
+          "name": "RELEASES",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.2/RELEASES"
+        }
+      ],
+      "name": "DomBot v2.2.2",
+      "publishedAt": "2026-11-10T20:45:34Z",
+      "tag": "v2.2.2",
+      "url": "https://github.com/aoxborrow/dombot/releases/tag/v2.2.2",
+      "version": "2.2.2"
+    },
+    {
+      "assets": [
+        {
+          "name": "dombot-2.2.1-full.nupkg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.1/dombot-2.2.1-full.nupkg"
+        },
+        {
+          "name": "DomBot-2.2.1-mac-arm64.dmg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.1/DomBot-2.2.1-mac-arm64.dmg"
+        },
+        {
+          "name": "DomBot-2.2.1-mac-intel-x64.dmg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.1/DomBot-2.2.1-mac-intel-x64.dmg"
+        },
+        {
+          "name": "DomBot-2.2.1.Setup.exe",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.1/DomBot-2.2.1.Setup.exe"
+        },
+        {
+          "name": "DomBot-darwin-arm64-2.2.1.zip",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.1/DomBot-darwin-arm64-2.2.1.zip"
+        },
+        {
+          "name": "DomBot-darwin-x64-2.2.1.zip",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.1/DomBot-darwin-x64-2.2.1.zip"
+        },
+        {
+          "name": "dombot-linux-amd64-2.2.1.deb",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.1/dombot-linux-amd64-2.2.1.deb"
+        },
+        {
+          "name": "dombot-linux-x86_64-2.2.1.rpm",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.1/dombot-linux-x86_64-2.2.1.rpm"
+        },
+        {
+          "name": "RELEASES",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.1/RELEASES"
+        }
+      ],
+      "name": "DomBot v2.2.1",
+      "publishedAt": "2026-11-09T21:58:33Z",
+      "tag": "v2.2.1",
+      "url": "https://github.com/aoxborrow/dombot/releases/tag/v2.2.1",
+      "version": "2.2.1"
+    },
+    {
+      "assets": [
+        {
+          "name": "dombot-2.2.0-full.nupkg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.0/dombot-2.2.0-full.nupkg"
+        },
+        {
+          "name": "DomBot-2.2.0-mac-arm64.dmg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.0/DomBot-2.2.0-mac-arm64.dmg"
+        },
+        {
+          "name": "DomBot-2.2.0-mac-intel-x64.dmg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.0/DomBot-2.2.0-mac-intel-x64.dmg"
+        },
+        {
+          "name": "DomBot-2.2.0.Setup.exe",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.0/DomBot-2.2.0.Setup.exe"
+        },
+        {
+          "name": "DomBot-darwin-arm64-2.2.0.zip",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.0/DomBot-darwin-arm64-2.2.0.zip"
+        },
+        {
+          "name": "DomBot-darwin-x64-2.2.0.zip",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.0/DomBot-darwin-x64-2.2.0.zip"
+        },
+        {
+          "name": "dombot-linux-amd64-2.2.0.deb",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.0/dombot-linux-amd64-2.2.0.deb"
+        },
+        {
+          "name": "dombot-linux-x86_64-2.2.0.rpm",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.0/dombot-linux-x86_64-2.2.0.rpm"
+        },
+        {
+          "name": "RELEASES",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.2.0/RELEASES"
+        }
+      ],
+      "name": "DomBot v2.2.0",
+      "publishedAt": "2026-11-09T21:22:47Z",
+      "tag": "v2.2.0",
+      "url": "https://github.com/aoxborrow/dombot/releases/tag/v2.2.0",
+      "version": "2.2.0"
+    },
+    {
+      "assets": [
+        {
+          "name": "dombot-2.1.0-full.nupkg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.1.0/dombot-2.1.0-full.nupkg"
+        },
+        {
+          "name": "DomBot-2.1.0-mac-arm64.dmg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.1.0/DomBot-2.1.0-mac-arm64.dmg"
+        },
+        {
+          "name": "DomBot-2.1.0-mac-intel-x64.dmg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.1.0/DomBot-2.1.0-mac-intel-x64.dmg"
+        },
+        {
+          "name": "DomBot-2.1.0.Setup.exe",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.1.0/DomBot-2.1.0.Setup.exe"
+        },
+        {
+          "name": "DomBot-darwin-arm64-2.1.0.zip",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.1.0/DomBot-darwin-arm64-2.1.0.zip"
+        },
+        {
+          "name": "DomBot-darwin-x64-2.1.0.zip",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.1.0/DomBot-darwin-x64-2.1.0.zip"
+        },
+        {
+          "name": "dombot-linux-amd64-2.1.0.deb",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.1.0/dombot-linux-amd64-2.1.0.deb"
+        },
+        {
+          "name": "dombot-linux-x86_64-2.1.0.rpm",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.1.0/dombot-linux-x86_64-2.1.0.rpm"
+        },
+        {
+          "name": "RELEASES",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.1.0/RELEASES"
+        }
+      ],
+      "name": "DomBot v2.1.0",
+      "publishedAt": "2026-11-05T00:32:49Z",
+      "tag": "v2.1.0",
+      "url": "https://github.com/aoxborrow/dombot/releases/tag/v2.1.0",
+      "version": "2.1.0"
+    },
+    {
+      "assets": [
+        {
+          "name": "dombot-2.0.0-full.nupkg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.0.0/dombot-2.0.0-full.nupkg"
+        },
+        {
+          "name": "DomBot-2.0.0-mac-arm64.dmg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.0.0/DomBot-2.0.0-mac-arm64.dmg"
+        },
+        {
+          "name": "DomBot-2.0.0-mac-intel-x64.dmg",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.0.0/DomBot-2.0.0-mac-intel-x64.dmg"
+        },
+        {
+          "name": "DomBot-2.0.0.Setup.exe",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.0.0/DomBot-2.0.0.Setup.exe"
+        },
+        {
+          "name": "DomBot-darwin-arm64-2.0.0.zip",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.0.0/DomBot-darwin-arm64-2.0.0.zip"
+        },
+        {
+          "name": "DomBot-darwin-x64-2.0.0.zip",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.0.0/DomBot-darwin-x64-2.0.0.zip"
+        },
+        {
+          "name": "dombot-linux-amd64-2.0.0.deb",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.0.0/dombot-linux-amd64-2.0.0.deb"
+        },
+        {
+          "name": "dombot-linux-x86_64-2.0.0.rpm",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.0.0/dombot-linux-x86_64-2.0.0.rpm"
+        },
+        {
+          "name": "RELEASES",
+          "url": "https://github.com/aoxborrow/dombot/releases/download/v2.0.0/RELEASES"
+        }
+      ],
+      "name": "DomBot v2.0.0",
+      "publishedAt": "2026-11-03T15:58:01Z",
+      "tag": "v2.0.0",
+      "url": "https://github.com/aoxborrow/dombot/releases/tag/v2.0.0",
+      "version": "2.0.0"
+    },
+    {
+      "assets": [
+        {
           "name": "dombot-1.5.0-full.nupkg",
           "url": "https://github.com/aoxborrow/dombot/releases/download/v1.5.0/dombot-1.5.0-full.nupkg"
         },

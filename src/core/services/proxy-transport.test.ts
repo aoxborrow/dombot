@@ -8,6 +8,7 @@ import {
 import {
   configureProxyTransport,
   createProxiedRegistrar,
+  pinnedProxyFetch,
   ProxyStageError,
   type ProxyFetch,
 } from './proxy-transport';
@@ -68,6 +69,16 @@ afterEach(() => {
 
 const porkbunCreds = { apiKey: 'pk-secret', secretApiKey: 'sk-secret' };
 const ok = () => Promise.resolve(new Response(xml));
+
+/** Connects and returns the new account, failing the test if the registrar
+ *  turned the credentials down. */
+async function connectAccount(
+  ...args: Parameters<typeof connectRegistrarAccount>
+) {
+  const result = await connectRegistrarAccount(...args);
+  if (!result.success) throw new Error(result.message);
+  return result.account;
+}
 
 describe('proxied registrar transport', () => {
   it('rejects a private proxy endpoint and never tunnels an off-origin request', async () => {
@@ -300,6 +311,33 @@ const proxyOnly = {
 const namecheapMeta = () =>
   getRegistrarMetadata().find((r) => r.name === 'namecheap')!;
 
+describe('pinned proxy fetch', () => {
+  const route = { url: 'https://u:p@8.8.8.8:8080', ip: '8.8.4.4' };
+  const pinned = () =>
+    pinnedProxyFetch(route, () => 'https://api.sedo.com', 'Sedo');
+
+  it('refuses any other host and never reaches the tunnel', async () => {
+    await expect(pinned()('https://evil.example/x')).rejects.toThrow(
+      /restricted to the Sedo API/,
+    );
+    await expect(pinned()('http://api.sedo.com/x')).rejects.toThrow(
+      /restricted/,
+    );
+  });
+
+  it('asks for an uncompressed answer and follows no redirects', async () => {
+    const send = vi.fn<ProxyFetch>(async () => new Response('ok'));
+    configureProxyTransport(send);
+    await pinned()('https://api.sedo.com/api/v1/x', { method: 'POST' });
+    configureProxyTransport();
+    const [proxy, url, init] = send.mock.calls[0];
+    expect(proxy).toBe(route);
+    expect(url).toBe('https://api.sedo.com/api/v1/x');
+    expect(init.redirect).toBe('manual');
+    expect(new Headers(init.headers).get('accept-encoding')).toBe('identity');
+  });
+});
+
 describe('central proxy settings', () => {
   it('validates before saving and switches the proxy off for its accounts on removal', async () => {
     await expect(
@@ -307,7 +345,11 @@ describe('central proxy settings', () => {
     ).rejects.toThrow(/public/);
     expect(getProxyProfile()).toBeNull();
     await saveProxyProfile(profile);
-    expect(getProxySettings()).toEqual({ proxy: profile, users: [] });
+    expect(getProxySettings()).toEqual({
+      proxy: profile,
+      users: [],
+      marketUsers: [],
+    });
 
     await saveRegistrarCredentials('namecheap', credentials, undefined, true);
     expect(getProxySettings().users).toEqual([
@@ -436,7 +478,7 @@ describe('account persistence and routing', () => {
       'proxy-secret',
     );
     const bundle = exportBundle({ version: 'test', platform: 'web' });
-    expect(JSON.parse(bundle).version).toBe(9);
+    expect(JSON.parse(bundle).version).toBe(10);
 
     configureStore(new MemoryDocStore());
     await hydrateStores();
@@ -522,7 +564,7 @@ describe('account persistence and routing', () => {
   it('connects a new account through the proxy and records the toggle', async () => {
     await saveProxyProfile(profile);
     transport.mockImplementation(() => Promise.resolve(new Response(xml)));
-    const account = await connectRegistrarAccount(
+    const account = await connectAccount(
       'namecheap',
       proxyOnly,
       'Agency',
@@ -534,6 +576,38 @@ describe('account persistence and routing', () => {
     await expect(
       connectRegistrarAccount('namecheap', proxyOnly, 'Direct', false),
     ).rejects.toThrow(/Client IP is required/);
+  });
+
+  it("answers a Dynadot key it doesn't accept yet with the 401, saving nothing", async () => {
+    const native = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json(
+        {
+          code: 401,
+          message: 'Unauthorized',
+          error: {
+            description:
+              'The provided API key is invalid, expired, or missing. Please verify your key is correct and active.',
+          },
+        },
+        { status: 401, statusText: 'Unauthorized' },
+      ),
+    );
+    vi.stubGlobal('fetch', native);
+    await expect(
+      connectRegistrarAccount('dynadot', {
+        apiKey: 'new-key',
+        apiSecret: 'new-secret',
+      }),
+    ).resolves.toEqual({
+      success: false,
+      message:
+        'The provided API key is invalid, expired, or missing. Please verify your key is correct and active.',
+      status: 401,
+    });
+    expect(native).toHaveBeenCalledOnce();
+    expect(
+      getRegistrarMetadata().filter((a) => a.name === 'dynadot' && a.saved),
+    ).toEqual([]);
   });
 
   it('keeps the proxy password out of sync errors', async () => {
@@ -579,12 +653,12 @@ describe('migration from per-account proxy fields', () => {
       vi.fn(() => Promise.resolve(new Response(xml))),
     );
     await migrateLegacyProxies();
-    const same = await connectRegistrarAccount(
+    const same = await connectAccount(
       'namecheap',
       { ...credentials, username: 'second' },
       'Second',
     );
-    const other = await connectRegistrarAccount(
+    const other = await connectAccount(
       'namecheap',
       { ...credentials, username: 'third' },
       'Third',

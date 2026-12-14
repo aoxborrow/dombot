@@ -18,18 +18,18 @@ features are on every provider's `features` list even when the method throws
 gate the UI; DomBot keeps the known gaps itself (see
 [Capability gating](#capability-gating)).
 
-| Registrar  | Auto-renew |  Privacy  | Lock | Nameservers | Renew | URL fwd | Email fwd | Auth code |
-| ---------- | :--------: | :-------: | :--: | :---------: | :---: | :-----: | :-------: | :-------: |
-| Cloudflare |     ✗¹     |     ✓     |  ✗¹  |     ✗¹      |  ✗¹   |    ✓    |     ✓     |     ✗     |
-| Dynadot    |     ✓      |     ✓     |  ✓   |      ✓      |   ✓   |    ✓    |     ✓     |     ✓     |
-| Gandi      |     ✓      |    ✓²     |  ✓   |      ✓      |   ✓   |   ✓³    |     ✓     |     ✓     |
-| GoDaddy    |     ✓      | off only⁴ |  ✓   |      ✓      |   ✓   |   ✗⁵    |     ✗     |     ✓     |
-| NameBright |     ✓      |     ✓     |  ✓   |     ✓⁶      |  ✓⁶   |    ✗    |     ✗     |     ✓     |
-| Namecheap  |     ✓      |    ✓¹²    |  ✓   |      ✓      |   ✓   |    ✓    |     ✓     |     ✗     |
-| Name.com   |     ✓      |     ✓     |  ✓   |      ✓      |   ✓   |    ✗    |     ✗     |     ✓     |
-| NameSilo   |     ✓      |     ✓     |  ✓   |      ✓      |   ✓   |   ✓⁷    |    ✓⁸     |    ✗⁹     |
-| Porkbun    |     ✓      |    ✗¹⁰    | ✗¹⁰  |      ✓      |  ✓¹¹  |    ✓    |     ✗     |     ✗     |
-| Spaceship  |     ✓      |     ✓     |  ✓   |      ✓      |   ✓   |    ✗    |     ✗     |     ✓     |
+| Registrar  | Auto-renew |  Privacy  | Lock | Nameservers | Renew | URL fwd | Email fwd | Auth code | Transfer out |
+| ---------- | :--------: | :-------: | :--: | :---------: | :---: | :-----: | :-------: | :-------: | :----------: |
+| Cloudflare |     ✗¹     |     ✓     |  ✗¹  |     ✗¹      |  ✗¹   |    ✓    |     ✓     |     ✗     |      ✗       |
+| Dynadot    |     ✓      |     ✓     |  ✓   |      ✓      |   ✓   |    ✓    |     ✓     |     ✓     |     ✓¹³      |
+| Gandi      |     ✓      |    ✓²     |  ✓   |      ✓      |   ✓   |   ✓³    |     ✓     |     ✓     |     ✓¹³      |
+| GoDaddy    |     ✓      | off only⁴ |  ✓   |      ✓      |   ✓   |   ✗⁵    |     ✗     |     ✓     |     ✗¹³      |
+| NameBright |     ✓      |     ✓     |  ✓   |     ✓⁶      |  ✓⁶   |    ✗    |     ✗     |     ✓     |      ✗       |
+| Namecheap  |     ✓      |    ✓¹²    |  ✓   |      ✓      |   ✓   |    ✓    |     ✓     |     ✗     |      ✗       |
+| Name.com   |     ✓      |     ✓     |  ✓   |      ✓      |   ✓   |    ✗    |     ✗     |     ✓     |      ✗       |
+| NameSilo   |     ✓      |     ✓     |  ✓   |      ✓      |   ✓   |   ✓⁷    |    ✓⁸     |    ✗⁹     |      ✗       |
+| Porkbun    |     ✓      |    ✗¹⁰    | ✗¹⁰  |      ✓      |  ✓¹¹  |    ✓    |     ✗     |     ✗     |      ✗       |
+| Spaceship  |     ✓      |     ✓     |  ✓   |      ✓      |   ✓   |    ✗    |     ✗     |     ✓     |      ✗       |
 
 1. Cloudflare's Registrar API has no post-registration update endpoint for
    these; the provider rejects with `NotImplementedError`.
@@ -49,6 +49,15 @@ gate the UI; DomBot keeps the known gaps itself (see
     registry-minimum term; premium renewals unsupported via API.
 12. Toggles the domain's WhoisGuard subscription; a domain without one throws
     (surfaces as `failed`, not `unsupported`).
+13. Reading and approving a pending outbound transfer (the buyer's registrar
+    asking for the name), on the Sales page and over MCP; see
+    [Transfers out](#transfers-out). Gandi reports only that one is pending,
+    with no dates, and neither its approve nor GoDaddy's has run on a real
+    transfer yet. GoDaddy's goes through its v2 customer API, which needs the
+    customer ID the app doesn't collect (see note 5), so DomBot drops those
+    features from GoDaddy's list (`UNUSABLE_FEATURES` in `registrars.ts`).
+    Name.com (reject only) has an endpoint registrar-client doesn't use yet;
+    the rest leave it to their dashboard or the transfer email.
 
 ## How a write runs
 
@@ -65,7 +74,11 @@ all call it, so:
 - errors are classified once: `unsupported`, `rate-limited`, `failed`,
   `cancelled`, or `unknown` when a write's outcome can't be confirmed (see
   the [retry standard](web-deployment.md#retry-standard));
-- a target names its account (`accountId`), resolved before the write.
+- a target names its account (`accountId`), resolved before the write;
+- the history is written once: a confirmed renewal is a `renewed` event and
+  a confirmed settings change a `changed` one, with the caller as its source
+  (`user`, `bulk`, or `agent`; see
+  [storage-model.md](storage-model.md#domain-events)).
 
 ### Bulk jobs
 
@@ -98,6 +111,15 @@ for renew), and Export results CSV. How the two hosts drive the steps is in
 | URL / email forwarding  | dialog; loads current rules; Save warns if it removes any                    | dialog warns full-replace; option to skip domains that already have rules                                  |
 | Auth code               | no confirm (read); shown masked with reveal/copy                             | results table; export warns it's a secret                                                                  |
 | **Renew**               | dialog with years, price estimate, new expiry; typed confirmation            | same plus total cost across the selection; typed confirmation; lanes forced to 1; **no automatic retries** |
+
+The row's ⋯ menu offers every one of these for one name under **Registrar**,
+so they're there when a column is hidden or isn't in the view (Listings has
+no flag or nameserver columns). Auto-renew, privacy and lock are checkboxes
+that flip with the same friction as their cells (privacy and unlock ask in a
+dialog), and Nameservers… opens the cell's editor in a dialog. The bulk
+actions bar floats over the table once rows are selected; its Actions menu
+has the same order and submenus as the row menu, and each Registrar item
+opens the bulk dialog where the value is picked.
 
 Renew is never retried blind: a timed-out renewal may have gone through. The
 library never resends a write whose outcome is unknown, DomBot re-reads the
@@ -139,9 +161,11 @@ export function unsupportedReason(
 ```
 
 `unsupportedReason` first checks the extended-feature requirement (auth code →
-`getAuthCode`, forwarding → `set…Forwarding`), then the gap map. The renderer
-uses it to disable controls (with the reason as the tooltip) and to bucket a
-bulk selection; the bulk runner uses it to mark items `unsupported` without a
+`getAuthCode`, forwarding → `set…Forwarding`, transfer approval →
+`approveTransferOut`), then the gap map. The renderer
+uses it to disable controls (with the reason as the tooltip), to grey a bulk
+menu item when no selected name's registrar can take it (`bulkKindReason`),
+and to bucket a bulk selection; the bulk runner uses it to mark items `unsupported` without a
 network call. A `NotImplementedError` the map didn't predict is still
 classified `unsupported` at run time: the map is a UX nicety, not the source
 of truth.
@@ -155,6 +179,26 @@ copy is redacted. The bulk results table offers copy-all and a CSV export
 whose confirmation says plainly that the file contains transfer secrets.
 Locked domains still return a code at most registrars; the dialog notes that
 the domain must be unlocked before a transfer will go through.
+
+## Transfers out
+
+When a buyer's registrar requests a sold name with its auth code, the
+registrar holding it waits for the owner to answer before letting it go on
+its own (Dynadot: five days). `getTransferOut(target)` in
+`src/core/services/domain-ops.ts` reads that request live from the account
+(never cached; `null` when there is none), and the `approveTransfer` op
+releases it now through the dispatcher. Approving changes no setting DomBot
+tracks, so it patches nothing and writes no history; the sale records the
+handover. A lost approval is reported as safe to repeat: the registrar
+refuses one that already went through.
+
+The Sales page reads it for each pending sale's held name whose registrar
+can report one (on the row's first showing and after each sync of the
+account), and shows **Approve transfer** from the start: disabled until the
+request is `pending`, then enabled, then **Transfer approved** once approved
+or completed ([markets.md](markets.md#sales-tab)). The MCP tools are
+`domain_transfer_out_get` and `domain_transfer_out_approve`. Rejecting isn't
+offered yet, though registrar-client can (`rejectTransferOut`).
 
 ## Forwarding isn't cached
 
@@ -207,8 +251,6 @@ burning the rest of the queue.
 - **Masked forwards** are shown read-only; a save that would drop one asks
   first.
 - **Selection after a job** is kept, so a second op can run on the same rows.
-- **Hidden domains.** A selection made with the Hidden filter active includes
-  hidden rows; nothing special.
 
 ## Future work
 
@@ -219,7 +261,5 @@ burning the rest of the queue.
 - **Bulk-edit follow-ups:** reverting toggles from the Done step, bulk
   DNSSEC off, and caching forwarding rules so they can be columns and filters
   ([#150](https://github.com/aoxborrow/dombot/issues/150)).
-- **Folder follow-ups,** including per-folder settings that cascade to their
-  names ([#152](https://github.com/aoxborrow/dombot/issues/152)).
 - **A bulk MCP tool** over the same runner
   ([#111](https://github.com/aoxborrow/dombot/issues/111)).

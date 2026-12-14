@@ -1,3 +1,8 @@
+import {
+  connectRegistrarWithActivationWait,
+  DYNADOT_ACTIVATION_NOTICE,
+  DynadotActivationPending,
+} from '../../lib/connect-registrar';
 import { accountCards } from '../../lib/registrar-accounts';
 import {
   accountSuffix,
@@ -6,12 +11,11 @@ import {
 } from '../../../shared/account-label';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check,
   ChevronDown,
-  CircleX,
-  Copy,
+  ChevronRight,
+  CircleAlert,
+  Clock,
   Ellipsis,
-  ExternalLink,
   Pencil,
   Plus,
   Power,
@@ -26,21 +30,22 @@ import type {
   RegistrarDefinition,
   RegistrarMeta,
 } from '../../../shared/ipc';
+import { REGISTRAR_HELP } from '../../../shared/registrar-help';
 import {
-  REGISTRAR_HELP,
-  type HelpLink as HelpLinkData,
-} from '../../../shared/registrar-help';
+  isFieldRequired,
+  missingOptionalField,
+} from '../../../shared/registrar-fields';
 import { cn } from '@/lib/utils';
 import { RegistrarLogo } from '../../components/RegistrarLogo';
 import { useAppStore } from '../../store/app';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { isDemo } from '../../lib/platform';
 import { timeAgo } from '../../lib/time';
-import { useSyncState } from '../../lib/sync-state';
+import { isStale, useSyncState } from '../../lib/sync-state';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '../../components/EmptyState';
 import { Card } from '@/components/ui/card';
-import { Switch } from '@/components/ui/switch';
 import {
   Collapsible,
   CollapsibleContent,
@@ -64,7 +69,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { SettingsField } from './SettingsCard';
+import { SETTINGS_LINK, SettingsField, SettingsHelp } from './SettingsCard';
+import { ProxyToggle } from './ProxyToggle';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 
 /** Until when a card's expand toggle is ignored. A click outside an open
@@ -81,6 +87,8 @@ export default function RegistrarsSettings() {
   const registrars = useAppStore((s) => s.registrars);
   const loadRegistrars = useAppStore((s) => s.loadRegistrars);
   const syncRegistrar = useAppStore((s) => s.syncRegistrar);
+  // A link to one account's card (a market account's registrar link).
+  const focusId = useSearchParams()[0].get('account');
   const [catalog, setCatalog] = useState<RegistrarDefinition[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   // The one unsaved account being added. It lives only here: nothing is
@@ -176,7 +184,7 @@ export default function RegistrarsSettings() {
       <div className="flex flex-col gap-3">
         {/* Above the cards: Sync all on the left (it acts on the cards
             below), the page's main action on the right. */}
-        {loaded && cards.length > 0 && (
+        {loaded && (
           <div className="flex flex-wrap items-center gap-2">
             {enabledCount > 1 && <SyncAllButton />}
             <div className="ml-auto">
@@ -210,26 +218,37 @@ export default function RegistrarsSettings() {
             hasSiblings={hasSiblings}
             proxy={proxy}
             firstSync={syncingIds.has(idOf(account))}
+            focus={idOf(account) === focusId}
           />
         ))}
-        {loaded && cards.length === 0 && !draft && (
-          <EmptyRegistrars catalog={sortedCatalog} onPick={startDraft} />
-        )}
+        {loaded && cards.length === 0 && !draft && <EmptyRegistrars />}
       </div>
     </div>
   );
 }
 
 /**
- * Syncs every enabled account at once, like the status bar's Sync. Each card
- * shows Syncing… while it runs, and a toast sums up the result.
+ * Syncs every enabled registrar account at once (Sync now on the Domains page
+ * adds the market accounts). Each card shows Syncing… while it runs, and a
+ * toast sums up the result.
  */
 function SyncAllButton() {
-  const { sync, syncing, disabled, title } = useSyncState();
+  const {
+    syncRegistrars,
+    syncingShort,
+    registrarsSyncing: syncing,
+    disabled,
+    title,
+  } = useSyncState();
   return (
-    <Button variant="outline" onClick={sync} disabled={disabled} title={title}>
+    <Button
+      variant="outline"
+      onClick={syncRegistrars}
+      disabled={disabled}
+      title={title}
+    >
       <RefreshCw className={cn(syncing && 'animate-spin')} />
-      {syncing ? 'Syncing…' : 'Sync all'}
+      {syncing ? syncingShort : 'Sync all'}
       {/* Room for the full label beside Add from sm up. */}
       {!syncing && <span className="-ml-1 hidden sm:inline">registrars</span>}
     </Button>
@@ -279,37 +298,14 @@ function AddAccountMenu({
   );
 }
 
-/** Nothing connected yet: show what's supported, each one click from a form. */
-function EmptyRegistrars({
-  catalog,
-  onPick,
-}: {
-  catalog: RegistrarDefinition[];
-  onPick: (provider: RegistrarDefinition) => void;
-}) {
+/** Nothing connected yet: Add registrar account above is the way in. */
+function EmptyRegistrars() {
   return (
-    <Card className="gap-4 rounded-md px-5 py-5">
-      <div>
-        <h3 className="font-medium">Connect your first registrar</h3>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Choose where your domains are registered. You can add more accounts,
-          including several at the same registrar, at any time.
-        </p>
-      </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-2">
-        {catalog.map((provider) => (
-          <Button
-            key={provider.name}
-            variant="outline"
-            className="h-auto justify-start gap-2.5 px-3 py-2.5"
-            onClick={() => onPick(provider)}
-          >
-            <RegistrarLogo name={provider.name} label={provider.displayName} />
-            {provider.displayName}
-          </Button>
-        ))}
-      </div>
-    </Card>
+    <EmptyState
+      boxed
+      title="No registrar accounts yet"
+      description="Add one to load its domains."
+    />
   );
 }
 
@@ -320,6 +316,7 @@ function AccountCard({
   hasSiblings,
   proxy,
   firstSync,
+  focus = false,
 }: {
   provider: RegistrarDefinition;
   account: RegistrarMeta;
@@ -327,12 +324,21 @@ function AccountCard({
   hasSiblings: boolean;
   proxy: ProxySettings['proxy'];
   firstSync: boolean;
+  /** Linked to (`?account=`): starts open, scrolled into view. */
+  focus?: boolean;
 }) {
   const syncRegistrar = useAppStore((s) => s.syncRegistrar);
   const setRegistrarEnabled = useAppStore((s) => s.setRegistrarEnabled);
   const loadRegistrars = useAppStore((s) => s.loadRegistrars);
   const refreshCache = useAppStore((s) => s.applyPortfolioCacheUpdate);
+  const loadMarkets = useAppStore((s) => s.loadMarkets);
   const id = idOf(account);
+  // Market accounts on this account's key (Dynadot's), removed with it.
+  const marketAccounts = useAppStore((s) => s.marketAccounts);
+  const linkedMarkets = useMemo(
+    () => (marketAccounts ?? []).filter((m) => m.registrarAccountId === id),
+    [marketAccounts, id],
+  );
   const currentLabel = account.accountLabel ?? '';
   const [values, setValues] = useState<CredentialValues>({});
   const [original, setOriginal] = useState<CredentialValues>({});
@@ -345,7 +351,11 @@ function AccountCard({
   const menuOpen = useRef(false);
   const [renaming, setRenaming] = useState(false);
   const [nicknameError, setNicknameError] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(focus);
+  const cardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focus) cardRef.current?.scrollIntoView({ block: 'start' });
+  }, [focus]);
   const [saving, setSaving] = useState(false);
   const [syncingHere, setSyncing] = useState(false);
   const [toggling, setToggling] = useState(false);
@@ -355,6 +365,8 @@ function AccountCard({
   const usesProxy = Boolean(account.proxy);
   const [proxyEnabled, setProxyEnabled] = useState(usesProxy);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   // A Sync all (or the automatic sync) covers every enabled account.
   const syncingAll = useAppStore((s) => s.portfolioLoading) && account.enabled;
@@ -364,12 +376,15 @@ function AccountCard({
     account.enabled &&
     !syncing &&
     account.sync.lastError != null;
+  const deferred = account.sync.recovery?.state === 'deferred';
+  const retryAt = account.sync.recovery?.retryAt;
 
   useEffect(() => {
     if (!open) return;
     let current = true;
     setError(null);
     setLoading(true);
+    setLoadFailed(false);
     window.api
       .getRegistrarCredentials(provider.name, id)
       .then((creds) => {
@@ -377,17 +392,30 @@ function AccountCard({
         setValues(creds);
         setOriginal(creds);
         setProxyEnabled(usesProxy);
-        setLoading(false);
       })
       .catch((err) => {
-        if (current) setError(errorMessage(err));
+        if (current) {
+          setLoadFailed(true);
+          setError(errorMessage(err));
+        }
+      })
+      .finally(() => {
+        if (current) setLoading(false);
       });
     return () => {
       current = false;
     };
-  }, [open, id, provider.name, usesProxy]);
+  }, [open, id, provider.name, usesProxy, loadAttempt]);
 
   const runSync = async () => {
+    // Inside a rate-limit cooldown the refresh would be skipped; say so
+    // rather than spin and change nothing.
+    if (retryAt && retryAt > Date.now()) {
+      toast.info(`${provider.displayName} asked us to slow down`, {
+        description: `Sync is available again after ${clockTime(retryAt)}.`,
+      });
+      return;
+    }
     setSyncing(true);
     setError(null);
     try {
@@ -401,7 +429,7 @@ function AccountCard({
   };
 
   const save = async () => {
-    if (loading) return;
+    if (loading || loadFailed) return;
     setSaving(true);
     setError(null);
     try {
@@ -483,6 +511,7 @@ function AccountCard({
       await window.api.removeRegistrarAccount(id);
       await loadRegistrars();
       await refreshCache();
+      if (linkedMarkets.length) await loadMarkets().catch(() => {});
     } catch (err) {
       // On success the card unmounts; only a failure leaves state to reset.
       setRemoveError(errorMessage(err));
@@ -494,7 +523,7 @@ function AccountCard({
   // only on these: none of them need the credentials the open card loads, so
   // a slow or failed load mustn't lock them.
   const acting = saving || syncing || toggling;
-  const busy = acting || loading;
+  const busy = acting || loading || loadFailed;
   // The demo is fully interactive over its browser-local data — edit keys,
   // Save, toggle, rename, even Remove (Reset demo brings it all back), since
   // the fake registrar always connects. `locked` stays only on the fixed-IP
@@ -509,7 +538,7 @@ function AccountCard({
     hasCredentials &&
     provider.configFields.some(
       (f) =>
-        f.required &&
+        isFieldRequired(f, provider.configFields, values) &&
         !values[f.name]?.trim() &&
         !(proxySuppliesIp && f.name === 'clientIp'),
     );
@@ -518,7 +547,10 @@ function AccountCard({
   const hasNickname = !isAutoLabel(currentLabel);
 
   return (
-    <Card className="@container gap-0 overflow-hidden rounded-md py-0">
+    <Card
+      ref={cardRef}
+      className="@container scroll-mt-4 gap-0 overflow-hidden rounded-md py-0"
+    >
       <Collapsible
         open={open}
         onOpenChange={(next) => {
@@ -676,10 +708,24 @@ function AccountCard({
         {syncFailed && (
           <div
             role="alert"
-            className="mx-5 mt-0.5 mb-[18px] flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm"
+            className={cn(
+              'mx-5 mt-0.5 mb-[18px] flex items-start gap-2 rounded-md border px-3 py-2 text-sm',
+              deferred
+                ? 'border-amber-500/40 bg-amber-500/10'
+                : 'border-destructive/40 bg-destructive/10',
+            )}
           >
-            <CircleX className="mt-0.5 size-4 shrink-0 text-destructive" />
-            <span className="min-w-0 break-words">{sync.lastError}</span>
+            {deferred ? (
+              <Clock className="mt-0.5 size-4 shrink-0 text-amber-500 dark:text-amber-400" />
+            ) : (
+              <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+            )}
+            <span className="min-w-0 break-words">
+              {sync.lastError}
+              {retryAt != null && (
+                <> Sync is available again after {clockTime(retryAt)}.</>
+              )}
+            </span>
           </div>
         )}
 
@@ -698,6 +744,7 @@ function AccountCard({
             <RegistrarHelp provider={provider} />
             <FieldGroup className="gap-4">
               <CredentialFields
+                accountName={title}
                 provider={provider}
                 idPrefix={id}
                 values={values}
@@ -706,6 +753,16 @@ function AccountCard({
                   setValues((current) => ({ ...current, [name]: value }))
                 }
                 hideFields={proxySuppliesIp ? new Set(['clientIp']) : undefined}
+              />
+              <OptionalCredentialFields
+                accountName={title}
+                provider={provider}
+                idPrefix={id}
+                values={values}
+                disabled={busy}
+                onChange={(name, value) =>
+                  setValues((current) => ({ ...current, [name]: value }))
+                }
               />
             </FieldGroup>
 
@@ -729,9 +786,21 @@ function AccountCard({
                 {saving ? 'Saving…' : 'Save'}
               </Button>
             </div>
-            {error && (
+            {(error || loadFailed) && (
               <p role="alert" className="mt-3 text-sm text-destructive">
-                {error}
+                {error ||
+                  'Credentials could not be loaded. Retry before editing.'}
+                {loadFailed && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="ml-2"
+                    onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+                  >
+                    Retry loading credentials
+                  </Button>
+                )}
               </p>
             )}
           </form>
@@ -740,7 +809,7 @@ function AccountCard({
       {removing && (
         <ConfirmDialog
           title={`Remove ${title}?`}
-          description={`DomBot forgets this account's credentials and cached domains. The domains stay at ${provider.displayName}, and you can add the account again later.`}
+          description={`DomBot forgets this account's credentials and cached domains${linkedMarkets.length ? `, and removes the ${linkedMarkets.map((m) => m.label).join(' and ')} market account that uses its key` : ''}. The domains stay at ${provider.displayName}, and you can add the account again later.`}
           actionLabel="Remove account"
           busyLabel="Removing…"
           busy={saving}
@@ -772,7 +841,7 @@ function AccountCard({
           }}
         >
           <Field>
-            <FieldLabel htmlFor={`${id}-account-name`}>Account name</FieldLabel>
+            <FieldLabel htmlFor={`${id}-account-name`}>Account Name</FieldLabel>
             <Input
               id={`${id}-account-name`}
               autoFocus
@@ -822,14 +891,24 @@ function DraftAccountCard({
   onCancel: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const connection = useRef<AbortController | null>(null);
   useEffect(() => {
     heading.current?.scrollIntoView({ block: 'nearest' });
     heading.current?.focus({ preventScroll: true });
+    // Unmounting stops any wait. Clearing the ref first tells save() not to
+    // touch this card's state again.
+    return () => {
+      const current = connection.current;
+      connection.current = null;
+      current?.abort();
+    };
   }, []);
   const [values, setValues] = useState<CredentialValues>({});
   const [proxyEnabled, setProxyEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const [activationNotice, setActivationNotice] = useState<string | null>(null);
   // Optional. It only lives here until the account is saved.
   const [nickname, setNickname] = useState('');
   // With the Namecheap proxy on, its outgoing IP supplies the required ClientIp,
@@ -839,7 +918,7 @@ function DraftAccountCard({
     Object.values(values).some((value) => value.trim()) &&
     provider.configFields.every(
       (field) =>
-        !field.required ||
+        !isFieldRequired(field, provider.configFields, values) ||
         values[field.name]?.trim() ||
         (proxySuppliesIp && field.name === 'clientIp'),
     );
@@ -848,19 +927,54 @@ function DraftAccountCard({
     if (!ready || saving) return;
     setSaving(true);
     setError(null);
+    setActivationNotice(null);
+    const controller = new AbortController();
+    connection.current = controller;
+    const live = () => connection.current === controller;
     try {
-      const account = await window.api.connectRegistrarAccount(
+      const account = await connectRegistrarWithActivationWait(
         provider.name,
-        values,
-        // Without a nickname the account takes the next number.
-        nickname.trim() || undefined,
-        proxyEnabled,
+        () =>
+          window.api.connectRegistrarAccount(
+            provider.name,
+            values,
+            // Without a nickname the account takes the next number.
+            nickname.trim() || undefined,
+            proxyEnabled,
+          ),
+        controller.signal,
+        (isWaiting) => {
+          if (!live()) return;
+          setWaiting(isWaiting);
+          if (isWaiting) setActivationNotice(DYNADOT_ACTIVATION_NOTICE);
+        },
       );
+      // Report a created account even if the card is gone, so the list and
+      // its first sync still pick it up.
       onAdded(account);
     } catch (err) {
-      setError(errorMessage(err));
-      setSaving(false);
+      if (!live()) return;
+      if (err instanceof DynadotActivationPending)
+        setActivationNotice(err.message);
+      else {
+        setActivationNotice(null);
+        setError(errorMessage(err));
+      }
+    } finally {
+      if (live()) {
+        setWaiting(false);
+        setSaving(false);
+      }
     }
+  };
+
+  // Stops waiting but keeps the form, so the key can be fixed and retried.
+  const stopWaiting = () =>
+    connection.current?.abort(new DynadotActivationPending());
+
+  const clearFeedback = () => {
+    setActivationNotice(null);
+    setError(null);
   };
 
   const idPrefix = `${provider.name}-new`;
@@ -889,20 +1003,28 @@ function DraftAccountCard({
         }}
       >
         <RegistrarHelp provider={provider} />
+        {provider.name === 'dynadot' && (
+          <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
+            Just created your API key? It may take a few minutes to become
+            active. We’ll retry while you wait.
+          </p>
+        )}
         <FieldGroup className="gap-4">
           <CredentialFields
+            accountName={`New ${provider.displayName} account`}
             provider={provider}
             idPrefix={idPrefix}
             values={values}
             disabled={saving}
-            onChange={(name, value) =>
-              setValues((current) => ({ ...current, [name]: value }))
-            }
+            onChange={(name, value) => {
+              setValues((current) => ({ ...current, [name]: value }));
+              clearFeedback();
+            }}
             hideFields={proxySuppliesIp ? new Set(['clientIp']) : undefined}
           />
           <SettingsField
             htmlFor={`${idPrefix}-account-name`}
-            label="Account name"
+            label="Account Name"
             description="Optional. Tells accounts at the same registrar apart."
           >
             <Input
@@ -915,6 +1037,17 @@ function DraftAccountCard({
               onChange={(e) => setNickname(e.target.value)}
             />
           </SettingsField>
+          <OptionalCredentialFields
+            accountName={`New ${provider.displayName} account`}
+            provider={provider}
+            idPrefix={idPrefix}
+            values={values}
+            disabled={saving}
+            onChange={(name, value) => {
+              setValues((current) => ({ ...current, [name]: value }));
+              clearFeedback();
+            }}
+          />
         </FieldGroup>
         <ProxyToggle
           id={`${idPrefix}-proxy`}
@@ -922,8 +1055,16 @@ function DraftAccountCard({
           proxy={proxy}
           enabled={proxyEnabled}
           disabled={saving}
-          onChange={setProxyEnabled}
+          onChange={(enabled) => {
+            setProxyEnabled(enabled);
+            clearFeedback();
+          }}
         />
+        {activationNotice && (
+          <p role="status" className="mt-4 text-sm text-muted-foreground">
+            {activationNotice}
+          </p>
+        )}
         {error && (
           <p role="alert" className="mt-4 text-sm text-destructive">
             {error}
@@ -931,15 +1072,21 @@ function DraftAccountCard({
         )}
         <div className="mt-5 flex items-center gap-3">
           <Button type="submit" disabled={!ready || saving}>
-            {saving ? 'Testing connection…' : 'Add account'}
+            {saving
+              ? waiting
+                ? 'Waiting for Dynadot…'
+                : 'Testing connection…'
+              : activationNotice
+                ? 'Retry connection'
+                : 'Add account'}
           </Button>
           <Button
             type="button"
             variant="ghost"
-            disabled={saving}
-            onClick={onCancel}
+            disabled={saving && !waiting}
+            onClick={waiting ? stopWaiting : onCancel}
           >
-            Cancel
+            {waiting ? 'Stop waiting' : 'Cancel'}
           </Button>
         </div>
       </form>
@@ -952,148 +1099,43 @@ function DraftAccountCard({
 function RegistrarHelp({ provider }: { provider: RegistrarDefinition }) {
   const help = REGISTRAR_HELP[provider.name];
   return (
-    <div className="mb-4 flex flex-col gap-2">
-      <p className="text-[13px] leading-relaxed text-muted-foreground">
-        <HelpText text={help.summary} />
-      </p>
-      {help.links.length > 0 && (
-        <div className="flex flex-wrap gap-x-4 gap-y-1">
-          {help.links.map((link) => (
-            <HelpLink key={link.url} link={link} />
-          ))}
-        </div>
-      )}
-    </div>
+    <SettingsHelp
+      summary={<HelpText text={help.summary} />}
+      links={help.links}
+    />
   );
 }
 
 /** Routes one account through the proxy set up on the Proxy tab. The
  * proxy itself is never edited here; an account only opts in or out. */
-function ProxyToggle({
-  id,
-  provider,
-  proxy,
-  enabled,
-  disabled,
-  onChange,
-}: {
-  id: string;
-  provider: RegistrarDefinition;
-  proxy: ProxySettings['proxy'];
-  enabled: boolean;
-  disabled: boolean;
-  onChange: (enabled: boolean) => void;
-}) {
-  const [copied, setCopied] = useState(false);
-  const proxyLink = (
-    <Link to="/settings?tab=proxy" className="underline underline-offset-4">
-      configured proxy
-    </Link>
-  );
-
-  const copyEgressIp = async () => {
-    if (!proxy) return;
-    try {
-      await navigator.clipboard.writeText(proxy.egressIp);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard unavailable: the address is still selectable by hand.
-    }
-  };
-
-  return (
-    <div className="mt-5 border-t pt-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Switch
-          id={id}
-          checked={enabled}
-          onCheckedChange={onChange}
-          // Always allow switching it off; switching it on needs a proxy.
-          disabled={disabled || (!proxy && !enabled)}
-        />
-        <FieldLabel htmlFor={id}>Use fixed IP proxy</FieldLabel>
-        {proxy && enabled && (
-          <div className="ml-auto flex shrink-0 items-center gap-0.5 rounded border border-border/60 bg-muted/30 py-0.5 pr-0.5 pl-2">
-            <input
-              readOnly
-              value={proxy.egressIp}
-              size={Math.max(proxy.egressIp.length, 7)}
-              aria-label="Outgoing IP address"
-              onFocus={(e) => e.currentTarget.select()}
-              // It sits inside the credentials form; Enter here must not submit.
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.preventDefault();
-              }}
-              className="bg-transparent font-mono text-xs text-foreground outline-none"
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => void copyEgressIp()}
-              aria-label="Copy outgoing IP address"
-              className={cn(
-                'size-5 shrink-0 text-muted-foreground hover:text-foreground',
-                copied && 'text-brand hover:text-brand',
-              )}
-            >
-              {copied ? (
-                <Check className="size-3" />
-              ) : (
-                <Copy className="size-3" />
-              )}
-            </Button>
-          </div>
-        )}
-      </div>
-      <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-        {!proxy ? (
-          <>
-            Set up a{' '}
-            <Link
-              to="/settings?tab=proxy"
-              className="underline underline-offset-4"
-            >
-              proxy
-            </Link>{' '}
-            to use this.
-          </>
-        ) : enabled ? (
-          <>
-            This account&apos;s requests go through your proxy, so{' '}
-            {provider.displayName} sees them arrive from a fixed address.
-            Whitelist this IP address in the {provider.displayName} API
-            settings.
-          </>
-        ) : (
-          <>Send this account&apos;s requests through your {proxyLink}.</>
-        )}
-      </p>
-    </div>
-  );
-}
-
-function CredentialFields({
-  provider,
-  idPrefix,
-  values,
-  disabled,
-  onChange,
-  hideFields,
-}: {
+interface CredentialFieldsProps {
+  accountName: string;
   provider: RegistrarDefinition;
   idPrefix: string;
   values: CredentialValues;
   disabled: boolean;
   onChange: (name: string, value: string) => void;
   hideFields?: ReadonlySet<string>;
-}) {
+}
+
+/** The account's credential fields, or with `section`, the fields of that
+ *  section of the form. */
+function CredentialFields({
+  accountName,
+  provider,
+  idPrefix,
+  values,
+  disabled,
+  onChange,
+  hideFields,
+  section,
+}: CredentialFieldsProps & { section?: 'optional' }) {
   const help = REGISTRAR_HELP[provider.name];
   return (
     <>
       {provider.configFields.map((field) => {
-        if (hideFields?.has(field.name)) return null;
+        if (field.section !== section || hideFields?.has(field.name))
+          return null;
         const id = `${idPrefix}-${field.name}`;
         const fieldHelp = help.fields[field.name];
         return (
@@ -1103,7 +1145,9 @@ function CredentialFields({
             label={
               <>
                 {field.label}
-                {field.required && <span className="text-destructive"> *</span>}
+                {isFieldRequired(field, provider.configFields, values) && (
+                  <span className="text-destructive"> *</span>
+                )}
               </>
             }
             // Only fields that need disambiguating carry a description; it
@@ -1132,6 +1176,7 @@ function CredentialFields({
             ) : field.type === 'password' ? (
               <PasswordInput
                 id={id}
+                revealLabel={`${accountName} ${field.label}`}
                 value={values[field.name] ?? ''}
                 disabled={disabled}
                 autoComplete="off"
@@ -1158,38 +1203,63 @@ function CredentialFields({
   );
 }
 
+/** The Optional section: settings that only work together, collapsed until
+ * wanted. Once one has a value the rest are required, so it stays open while
+ * part filled in (Save waits on it), as when an account was saved with some. */
+function OptionalCredentialFields(props: CredentialFieldsProps) {
+  const { provider, values, onChange } = props;
+  const [open, setOpen] = useState(false);
+  if (!provider.configFields.some((f) => f.section === 'optional')) return null;
+  const incomplete = Boolean(
+    missingOptionalField(provider.configFields, values),
+  );
+  const about = REGISTRAR_HELP[provider.name].optional;
+  return (
+    // A panel of its own, so it reads as a section even while collapsed.
+    <Collapsible
+      open={open || incomplete}
+      onOpenChange={setOpen}
+      className="rounded-md border bg-muted/30"
+    >
+      <CollapsibleTrigger className="group flex w-full items-center gap-1.5 rounded-md px-3 py-2.5 text-left text-sm font-medium outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:rounded-b-none">
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+        {about?.title ?? 'Optional'}
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <FieldGroup className="gap-4 border-t px-3 pt-3 pb-4">
+          {about && (
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              <HelpText text={about.summary} />
+            </p>
+          )}
+          <CredentialFields
+            {...props}
+            section="optional"
+            // Typing here keeps it open, even once the section is complete.
+            onChange={(name, value) => {
+              setOpen(true);
+              onChange(name, value);
+            }}
+          />
+        </FieldGroup>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 /** Help copy with its `backticked` keywords set as code. */
 function HelpText({ text }: { text: string }) {
   return text.split('`').map((part, i) =>
     i % 2 === 1 ? (
       <code
         key={i}
-        className="rounded bg-muted px-1 py-px font-mono text-[0.92em] text-foreground"
+        className="rounded bg-muted px-1 py-px font-mono text-[0.92em] text-foreground/75"
       >
         {part}
       </code>
     ) : (
       part
     ),
-  );
-}
-
-/**
- * A real external link in the help copy. `target="_blank"` hands the URL to the
- * main process's window-open handler, which opens it in the system browser and
- * denies the in-app window.
- */
-function HelpLink({ link }: { link: HelpLinkData }) {
-  return (
-    <a
-      href={link.url}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex items-center gap-1 text-[13px] font-medium text-brand underline-offset-4 hover:underline"
-    >
-      {link.label}
-      <ExternalLink className="size-3 shrink-0" aria-hidden />
-    </a>
   );
 }
 
@@ -1203,6 +1273,14 @@ function HelpLink({ link }: { link: HelpLinkData }) {
  *  - configured + never synced → amber "Not synced yet"
  *  - a sync in flight → muted "Syncing…"
  */
+/** A local wall-clock time, e.g. "3:42 PM". */
+function clockTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
 function SyncStatus({
   meta,
   syncing,
@@ -1234,10 +1312,21 @@ function SyncStatus({
   }
 
   const { lastSyncedAt, lastError } = meta.sync;
+  if (lastError && meta.sync.recovery?.state === 'deferred') {
+    // Rate limited with a retry scheduled: waiting, not broken.
+    return (
+      <span className="flex items-center gap-1.5">
+        <Clock className="size-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
+        <span className="text-[13px] font-medium text-amber-500 dark:text-amber-400">
+          Sync deferred
+        </span>
+      </span>
+    );
+  }
   if (lastError) {
     return (
       <span className="flex items-center gap-1.5">
-        <CircleX className="size-3.5 shrink-0 text-destructive" />
+        <CircleAlert className="size-3.5 shrink-0 text-destructive" />
         <span className="text-[13px] font-medium text-destructive">
           Sync failed
         </span>
@@ -1256,10 +1345,25 @@ function SyncStatus({
       </span>
     );
   }
+  // Past the staleness window: amber, matching the status bar's count.
+  const old = isStale(lastSyncedAt);
   return (
-    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 max-sm:w-full">
-      <span className="size-2 shrink-0 rounded-full bg-brand" />
-      <span className="whitespace-nowrap text-[13px] font-medium text-brand">
+    <span
+      className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 max-sm:w-full"
+      title={old ? 'Not synced in over a week' : undefined}
+    >
+      <span
+        className={cn(
+          'size-2 shrink-0 rounded-full',
+          old ? 'bg-amber-500 dark:bg-amber-400' : 'bg-brand',
+        )}
+      />
+      <span
+        className={cn(
+          'whitespace-nowrap text-[13px] font-medium',
+          old ? 'text-amber-500 dark:text-amber-400' : 'text-brand',
+        )}
+      >
         Last synced {timeAgo(lastSyncedAt)}
       </span>
     </span>
@@ -1291,7 +1395,7 @@ function DomainCountLink({
       ·{' '}
       <Link
         to={`/?${new URLSearchParams({ account: idOf(meta) })}`}
-        className="underline-offset-4 hover:text-foreground hover:underline"
+        className={SETTINGS_LINK}
       >
         {plural(domainCount)}
       </Link>

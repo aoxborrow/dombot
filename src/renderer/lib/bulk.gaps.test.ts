@@ -76,7 +76,10 @@ describe('isRiskyOp', () => {
     expect(isRiskyOp({ kind: 'lock', locked: true })).toBe(false);
     expect(isRiskyOp({ kind: 'privacy', enabled: true })).toBe(false);
     expect(isRiskyOp({ kind: 'autoRenew', enabled: false })).toBe(false);
-    expect(isRiskyOp({ kind: 'nameservers', nameservers: [] })).toBe(false);
+  });
+
+  it('is true for any nameserver change, which moves the DNS', () => {
+    expect(isRiskyOp({ kind: 'nameservers', nameservers: [] })).toBe(true);
   });
 });
 
@@ -152,6 +155,25 @@ describe('resultsToCsv', () => {
     const header = csv.split('\r\n')[0];
     expect(header).toBe('Domain,Registrar,Account ID,Status,Message');
     expect(header).not.toContain('Auth code');
+  });
+
+  it('quotes multiline text and guards formula-like export cells', () => {
+    const j = job({ kind: 'authCode' }, [
+      result('a.com', {
+        target: {
+          domainName: 'a.com',
+          registrar: 'dynadot',
+          accountId: '+example',
+        },
+        message: ' ="sample, text"\r\nnext line',
+        data: { authCode: '@example' },
+      }),
+    ]);
+
+    expect(resultsToCsv(j)).toBe(
+      'Domain,Registrar,Account ID,Status,Message,Auth code\r\n' +
+        "a.com,dynadot,'+example,Done,\"' =\"\"sample, text\"\"\r\nnext line\",'@example",
+    );
   });
 
   it('adds the Auth code column and values when present', () => {

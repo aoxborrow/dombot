@@ -21,6 +21,7 @@ import {
 import { ConfirmDialog } from '../ConfirmDialog';
 import { UrlForwardingEditor } from './UrlForwardingEditor';
 import { EmailForwardingEditor } from './EmailForwardingEditor';
+import { DomainName } from './DomainName';
 
 // The two per-row forwarding dialogs. Each loads the domain's current rules
 // live when opened (forwarding isn't cached), hands them to its editor, and
@@ -145,7 +146,9 @@ export function UrlForwardingDialog({
       description={
         <>
           HTTP redirects from{' '}
-          <span className="font-mono text-foreground">{domain.domainName}</span>
+          <span className="font-mono text-foreground">
+            <DomainName name={domain.domainName} />
+          </span>
           . Saving replaces the full rule set at the registrar.
         </>
       }
@@ -247,7 +250,9 @@ export function EmailForwardingDialog({
       description={
         <>
           Alias redirects at{' '}
-          <span className="font-mono text-foreground">{domain.domainName}</span>{' '}
+          <span className="font-mono text-foreground">
+            <DomainName name={domain.domainName} />
+          </span>{' '}
           (no mailboxes are created). Saving replaces the full rule set at the
           registrar.
         </>

@@ -4,12 +4,14 @@
 
 import { Feature } from '@aoxborrow/registrar-client';
 import type { DomainOp, DomainOpKind, RegistrarName } from './ipc';
+import { OPTIONAL_SETTINGS_FEATURES } from './registrar-fields';
 
 /** Extended features an op needs; ops absent here are core on every provider. */
 const REQUIRED_FEATURE: Partial<Record<DomainOpKind, string>> = {
   authCode: Feature.GetAuthCode,
   urlForwarding: Feature.SetDomainForwarding,
   emailForwarding: Feature.SetEmailForwarding,
+  approveTransfer: Feature.ApproveTransferOut,
 };
 
 /**
@@ -41,25 +43,48 @@ const KNOWN_GAPS: Partial<
     op.kind === 'renew'
       ? 'Cloudflare’s API has no post-registration update for this — change it in the Cloudflare dashboard.'
       : null,
+  namefi: (op) =>
+    op.kind === 'lock' ||
+    op.kind === 'privacy' ||
+    op.kind === 'nameservers' ||
+    op.kind === 'renew'
+      ? 'Namefi’s public API does not offer this change; use your Namefi account.'
+      : null,
   porkbun: (op) =>
     op.kind === 'lock' || op.kind === 'privacy'
       ? 'Porkbun’s API can’t change this after registration.'
       : null,
-  godaddy: (op) =>
-    op.kind === 'privacy' && op.enabled
-      ? 'Enabling privacy at GoDaddy is a purchase the API doesn’t expose; only disabling is supported.'
-      : op.kind === 'urlForwarding'
-        ? 'GoDaddy forwarding needs a customer ID and legacy key the app no longer collects.'
-        : null,
+  unstoppable: (op) =>
+    op.kind === 'renew'
+      ? 'Unstoppable renews through its checkout — renew in your Unstoppable account.'
+      : null,
 };
 
 // Registrars whose API doesn't report WHOIS privacy, so the library's `false`
 // is a default rather than a reading.
-const PRIVACY_UNREPORTED = new Set<string>(['101domain']);
+const PRIVACY_UNREPORTED = new Set<string>(['101domain', 'namefi']);
 
 /** Whether `registrar` reports a domain's WHOIS privacy at all. */
 export function reportsPrivacy(registrar: string): boolean {
   return !PRIVACY_UNREPORTED.has(registrar);
+}
+
+// Likewise for the transfer lock.
+const LOCK_UNREPORTED = new Set<string>(['namefi']);
+
+/** Whether `registrar` reports a domain's transfer lock at all. */
+export function reportsLock(registrar: string): boolean {
+  return !LOCK_UNREPORTED.has(registrar);
+}
+
+// Registrars that record the user's agreement, with their IP address, when
+// WHOIS privacy is turned off and the contact details go public.
+const PRIVACY_OFF_CONSENT = new Set<string>(['godaddy']);
+
+/** Whether turning privacy off at `registrar` records the user's agreement
+ *  and IP address (the app sends both). */
+export function recordsPrivacyConsent(registrar: string): boolean {
+  return PRIVACY_OFF_CONSENT.has(registrar);
 }
 
 /** Short human label per op kind, for reasons and menu items. */
@@ -72,6 +97,8 @@ export const OP_LABEL: Record<DomainOpKind, string> = {
   emailForwarding: 'email forwarding',
   authCode: 'auth code',
   renew: 'renewal',
+  approveTransfer: 'transfer approval',
+  txtRecords: 'TXT records',
 };
 
 /**
@@ -86,9 +113,58 @@ export function unsupportedReason(
 ): string | null {
   const required = REQUIRED_FEATURE[op.kind];
   if (required && !features.includes(required)) {
-    return `This registrar doesn’t offer ${OP_LABEL[op.kind]} through its API.`;
+    return missingFeatureReason(registrar, required, OP_LABEL[op.kind]);
   }
-  return KNOWN_GAPS[registrar]?.(op) ?? null;
+  const gap = KNOWN_GAPS[registrar]?.(op);
+  if (gap) return gap;
+  if (
+    op.kind === 'nameservers' &&
+    op.registrarDefault &&
+    !features.includes(Feature.ResetNameservers)
+  )
+    return NO_REGISTRAR_DEFAULT;
+  return null;
+}
+
+// Default hosts registrar-client doesn't recognize in a plain set: Gandi's
+// LiveDNS hands each domain its own `ns-NNN-x.gandi.net` trio, so a set of
+// them means "Gandi's DNS", which only a reset switches back on.
+const DEFAULT_HOSTS: Partial<Record<RegistrarName, RegExp>> = {
+  gandi: /^ns-\d+-[a-z]\.gandi\.net$/,
+};
+
+/**
+ * Whether a set of (normalized) hosts is `registrar`'s own default DNS, to be
+ * written as a reset rather than as custom nameservers. Spaceship's, Namecheap's
+ * and Unstoppable's defaults registrar-client already switches by itself.
+ */
+export function isRegistrarDefaultSet(
+  registrar: RegistrarName,
+  nameservers: readonly string[],
+): boolean {
+  const pattern = DEFAULT_HOSTS[registrar];
+  return (
+    !!pattern &&
+    nameservers.length > 0 &&
+    nameservers.every((h) => pattern.test(h))
+  );
+}
+
+/** Why a registrar can't go back to its default nameservers: the library
+ *  doesn't know them (GoDaddy hands out a different pair per domain). */
+export const NO_REGISTRAR_DEFAULT =
+  'This registrar’s API can’t put a domain back on its default nameservers. Enter its nameservers by hand, or change them in your account at the registrar.';
+
+/** Why an account lacks an extended feature, `what` naming it ("URL
+ *  forwarding"): Optional settings it hasn't filled in, or an API without it. */
+export function missingFeatureReason(
+  registrar: RegistrarName,
+  feature: string,
+  what: string,
+): string {
+  return OPTIONAL_SETTINGS_FEATURES[registrar]?.includes(feature)
+    ? `Add this account’s Optional settings in Settings › Registrars to use ${what}.`
+    : `This registrar doesn’t offer ${what} through its API.`;
 }
 
 /** Past-tense summary of a successful op, for toasts and result messages. */
@@ -101,7 +177,9 @@ export function opSummary(op: DomainOp): string {
     case 'lock':
       return op.locked ? 'Locked' : 'Unlocked';
     case 'nameservers':
-      return 'Nameservers updated';
+      return op.registrarDefault
+        ? 'Nameservers reset to the registrar’s default'
+        : 'Nameservers updated';
     case 'urlForwarding':
       return op.forwards.length === 0
         ? 'URL forwarding cleared'
@@ -114,6 +192,10 @@ export function opSummary(op: DomainOp): string {
       return 'Auth code retrieved';
     case 'renew':
       return `Renewed for ${op.years} year${op.years === 1 ? '' : 's'}`;
+    case 'approveTransfer':
+      return 'Transfer approved';
+    case 'txtRecords':
+      return op.values.length === 1 ? 'TXT record added' : 'TXT records added';
   }
 }
 

@@ -38,6 +38,30 @@ const mapped = (r: ReturnType<typeof run>) =>
   );
 
 describe('reading a file', () => {
+  it('keeps a name typed with capitals as its capitalization', () => {
+    const r = run(
+      'Domain\nDomBot.ai\nplain.com\nhttps://Shout.COM/\nLOUD.COM\n',
+    );
+    expect(r.rows.map((x) => [x.domain, x.spelling])).toEqual([
+      ['dombot.ai', 'DomBot.ai'],
+      ['plain.com', undefined],
+      ['shout.com', 'Shout.COM'],
+      // How some registrars export every name: not a capitalization.
+      ['loud.com', undefined],
+    ]);
+  });
+
+  it('reads no capitalization from a punycode cell in capitals', () => {
+    const r = run(
+      'Domain\nXN--MNICH-KVA.DE\nXn--mnich-kva.De\nMyName.xn--p1ai\n',
+    );
+    expect(r.rows.map((x) => [x.domain, x.spelling])).toEqual([
+      ['xn--mnich-kva.de', undefined],
+      // Capitals typed on the other labels still count.
+      ['myname.xn--p1ai', 'MyName.рф'],
+    ]);
+  });
+
   it('reads a DomBot export back in full', () => {
     const r = run(
       [
@@ -52,7 +76,6 @@ describe('reading a file', () => {
       {
         line: 2,
         domain: 'xn--mnich-kva.de',
-        status: 'owned',
         folder: 'Premium',
         notes: '=hand reg, lucky',
         registration: {
@@ -265,7 +288,6 @@ describe('reading a file', () => {
     expect(r.rows[0]).toEqual({
       line: 2,
       domain: 'example.io',
-      status: 'owned',
       listPrice: { amount: '1000', currency: 'USD' },
       purchase: { date: '2021-06-29' },
     });
@@ -352,6 +374,8 @@ describe('rows', () => {
       {
         line: 2,
         domain: 'example.com',
+        // The second row typed it with capitals.
+        spelling: 'EXAMPLE.com',
         notes: 'second',
         purchase: { date: '2020-01-01', amount: '100.00', currency: 'USD' },
         sale: { date: '2024-05-01', amount: '900.00', currency: 'USD' },
@@ -394,6 +418,23 @@ describe('rows', () => {
       [4, 'Purchase amount: -5 is negative.'],
       [5, 'The minimum offer is above the BIN price.'],
       [6, 'The Domain cell is empty.'],
+    ]);
+  });
+
+  it('refuses a row in a currency DomBot can’t convert', () => {
+    const r = run(
+      [
+        'Domain,Purchase amount,Currency',
+        'example.com,10,TWD',
+        'example.net,10,USD',
+      ].join('\n'),
+    );
+    expect(r.rows.map((x) => x.domain)).toEqual(['example.net']);
+    expect(r.issues.map((i) => [i.line, i.message])).toEqual([
+      [
+        2,
+        "Purchase amount: DomBot can't convert TWD. Choose one of the 30 currencies it converts, such as USD, EUR or GBP.",
+      ],
     ]);
   });
 
@@ -485,8 +526,8 @@ describe('the template', () => {
     const r = run(domainsCsvTemplate());
     expect(r.issues).toEqual([]);
     expect(r.rows.map((x) => [x.domain, x.status])).toEqual([
-      ['example.com', 'owned'],
-      ['example.net', 'owned'],
+      ['example.com', undefined],
+      ['example.net', undefined],
       ['example.org', 'sold'],
     ]);
     expect(r.rows[1].listPrice).toEqual({

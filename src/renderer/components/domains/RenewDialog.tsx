@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { TriangleAlert } from 'lucide-react';
 import type { Domain, RenewalPricing } from '../../../shared/ipc';
 import { useAppStore } from '../../store/app';
+import { InlineWarning } from '../InlineWarning';
 import { reportOpResult, targetOf } from '../../lib/domain-ops';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -12,7 +12,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { priceMoney } from '../../lib/renewals';
+import {
+  DEFAULT_CURRENCY,
+  DEFAULT_NUMBER_FORMAT,
+  formatMoneyNumber,
+} from '../../../shared/money';
+import { DomainName } from './DomainName';
 
 const MAX_YEARS = 10;
 /** What the user types to confirm — renewals charge the registrar account. */
@@ -23,11 +28,6 @@ const FIXED_TERM: Record<string, string> = {
   porkbun:
     'Porkbun always renews for the registry-minimum term (usually 1 year) regardless of the years chosen.',
 };
-
-/** A price in the estimate's currency, e.g. "$12.99" or "€9". */
-function usd(n: number, currency: string): string {
-  return priceMoney(n, currency);
-}
 
 function isoDate(date: Date | null): string {
   if (!date) return '—';
@@ -60,6 +60,15 @@ export function RenewDialog({
   onClose: () => void;
 }) {
   const applyDomainOp = useAppStore((s) => s.applyDomainOp);
+  const settings = useAppStore((s) => s.settings);
+  // A price in the estimate's currency, e.g. "$12.99" or "€9.00".
+  const money = (n: number) =>
+    formatMoneyNumber(
+      n,
+      pricing?.currency ?? 'USD',
+      settings?.preferredCurrency ?? DEFAULT_CURRENCY,
+      settings?.numberFormat ?? DEFAULT_NUMBER_FORMAT,
+    );
   const [years, setYears] = useState(1);
   const [busy, setBusy] = useState(false);
 
@@ -86,7 +95,9 @@ export function RenewDialog({
       description={
         <>
           Renew{' '}
-          <span className="font-mono text-foreground">{domain.domainName}</span>{' '}
+          <span className="font-mono text-foreground">
+            <DomainName name={domain.domainName} />
+          </span>{' '}
           at its registrar. This charges your registrar account.
         </>
       }
@@ -133,20 +144,18 @@ export function RenewDialog({
             <span className="text-muted-foreground">unknown</span>
           ) : (
             <>
-              {usd(estimate, pricing?.currency ?? 'USD')}
+              {money(estimate)}
               <span className="ml-1.5 text-xs text-muted-foreground">
-                {usd(perYear!, pricing?.currency ?? 'USD')}/yr ·{' '}
-                {pricing?.source}
+                {money(perYear!)}/yr · {pricing?.source}
               </span>
             </>
           )}
         </dd>
       </dl>
-      <p className="inline-flex items-start gap-1.5 text-xs text-muted-foreground">
-        <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <InlineWarning>
         The cost is DomBot’s estimate. Your registrar charges its own price,
         which can differ for premium names.
-      </p>
+      </InlineWarning>
     </ConfirmDialog>
   );
 }

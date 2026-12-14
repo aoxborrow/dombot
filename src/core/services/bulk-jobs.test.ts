@@ -12,6 +12,8 @@ import type {
   DomainOpStatus,
   DomainTarget,
 } from '../../shared/ipc';
+import type { DomainEvent } from '../../shared/domain-events';
+import type { ConfirmedRenewal } from './domain-history';
 
 // Mock the one op the runner calls and the three broadcasts it emits.
 const applyDomainOp = vi.fn();
@@ -39,6 +41,8 @@ import {
   startBulk,
   stepBulk,
 } from './bulk-jobs';
+import { changeEvent } from './domain-changes';
+import { listEvents } from './domain-events';
 import { MemoryDocStore } from '../storage/doc-store';
 import {
   configureStore,
@@ -236,6 +240,27 @@ describe('lane spacing', () => {
 });
 
 describe('snapshot isolation', () => {
+  it('shows both in-flight and queued targets by exact account and name on desktop', async () => {
+    const [first, queued] = targets('dynadot', 'a.com', 'b.com');
+    const sameName = { ...first, accountId: 'secondary' };
+    const active = Promise.withResolvers<DomainOpResult>();
+    applyDomainOp.mockReturnValueOnce(active.promise);
+    startBulk([first, sameName, queued], AUTO_RENEW);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(applyDomainOp).toHaveBeenCalledTimes(1);
+    const attached = getBulkJob()!;
+    expect(attached.outstandingTargets).toEqual([first, sameName, queued]);
+    attached.outstandingTargets!.pop();
+    expect(getBulkJob()!.outstandingTargets).toEqual([first, sameName, queued]);
+
+    active.resolve(resultFor(first));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getBulkJob()!.outstandingTargets).toEqual([sameName, queued]);
+    await vi.runAllTimersAsync();
+    expect(getBulkJob()!.outstandingTargets).toEqual([]);
+  });
+
   it('getBulkJob returns a copy that does not mutate the live job', async () => {
     startBulk(targets('dynadot', 'a.com'), AUTO_RENEW);
     await vi.runAllTimersAsync();
@@ -313,16 +338,23 @@ describe('step-driven mode (no auto-drive)', () => {
   });
 
   it('persists the job and reloads it after a "restart"', async () => {
-    const job = startBulk(targets('dynadot', 'a.com', 'b.com'), AUTO_RENEW);
+    const selection = targets('dynadot', 'a.com', 'b.com');
+    const job = startBulk(selection, AUTO_RENEW);
+    expect(job.outstandingTargets).toEqual(selection);
     await stepBulk(job.id);
     await flushWrites();
 
     resetBulkMemory(); // forget memory; the store is the truth now
-    expect(getBulkJob()).toMatchObject({ id: job.id, status: 'running' });
+    expect(getBulkJob()).toMatchObject({
+      id: job.id,
+      status: 'running',
+      outstandingTargets: selection.slice(1),
+    });
     expect(isBulkRunning()).toBe(true);
     vi.setSystemTime(Date.now() + 1000);
     const s = await stepBulk(job.id);
     expect(s.job.status).toBe('done');
+    expect(s.job.outstandingTargets).toEqual([]);
     expect(s.job.results.map((r) => r.target.domainName)).toEqual([
       'a.com',
       'b.com',
@@ -461,5 +493,54 @@ describe('abandonInterruptedBulk', () => {
   it('is a no-op with no job', () => {
     expect(() => abandonInterruptedBulk()).not.toThrow();
     expect(getBulkJob()).toBeNull();
+  });
+});
+
+describe('the history a job writes', () => {
+  it('records its changes and renewals as the bulk job’s, a slice at a time', async () => {
+    // What applyDomainOp hands back for the runner to write.
+    applyDomainOp.mockImplementation(
+      async (
+        target: DomainTarget,
+        _op: DomainOp,
+        opts: {
+          changes: DomainEvent[];
+          renewals: ConfirmedRenewal[];
+          source: string;
+        },
+      ) => {
+        if (target.domainName === 'a.com')
+          opts.renewals.push({
+            domainName: 'a.com',
+            accountId: 'dynadot',
+            years: 1,
+          });
+        opts.changes.push(
+          changeEvent(
+            target.domainName,
+            { setting: 'autoRenew', before: false, after: true },
+            opts.source as 'bulk',
+            { accountId: target.accountId },
+          ),
+        );
+        return resultFor(target, 'ok');
+      },
+    );
+    startBulk(targets('dynadot', 'a.com', 'b.com'), AUTO_RENEW);
+    await vi.runAllTimersAsync();
+    await flushWrites();
+
+    expect(applyDomainOp.mock.calls.map((c) => c[2].source)).toEqual([
+      'bulk',
+      'bulk',
+    ]);
+    expect(
+      listEvents().map((e) => [e.domain, e.type, e.source, e.after]),
+    ).toEqual([
+      // One lane at Dynadot: each name is its own slice.
+      ['a.com', 'changed', 'bulk', true],
+      ['a.com', 'renewed', 'bulk', undefined],
+      ['b.com', 'changed', 'bulk', true],
+    ]);
   });
 });

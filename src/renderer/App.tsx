@@ -1,10 +1,16 @@
 import { useEffect } from 'react';
-import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
-  BarChart3,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
+import {
   CalendarClock,
   Globe,
   History,
+  Receipt,
   Menu,
   RefreshCw,
   Settings as SettingsIcon,
@@ -21,14 +27,15 @@ import {
 import { useAppStore } from './store/app';
 import Domains from './pages/Domains';
 import Renewals from './pages/Renewals';
-import Sales from './pages/Sales';
 import Activity from './pages/Activity';
+import Sales from './pages/Sales';
 import Settings from './pages/Settings';
 import ApprovalModal from './components/ApprovalModal';
 import DemoBanner from './components/DemoBanner';
 import { useWeeklyUpdateCheck } from './lib/updates';
 import StatusBar from './components/StatusBar';
 import { isDemo } from './lib/platform';
+import { isDevVersion } from '../shared/releases';
 import { useTabMetrics, type TabMetrics } from './lib/tab-metrics';
 import {
   TabLink,
@@ -44,16 +51,22 @@ import { Toaster } from '@/components/ui/sonner';
  * How each page shows as a header tab, by route: which metric its pill shows
  * (a key of useTabMetrics) and how it compacts in narrower windows. Pages
  * themselves are listed in NAV_ITEMS.
+ *
+ * As the window narrows the pills go first, then icons, so the bell always
+ * stays on screen: under 1024px the Renewals, Sales and Activity pills, under
+ * 800px the Domains pill, under 768px every icon (labels alone), and under
+ * 640px the hamburger takes over. Each step is sized for large counts
+ * ("12,345" domains, "CA$12.3k" a year).
  */
 const TAB_OPTIONS: Record<
   string,
   { metric?: keyof TabMetrics } & Omit<TabProps, 'icon' | 'label' | 'metric'>
 > = {
-  '/': { metric: 'domains', pillFrom: 'md' },
+  '/': { metric: 'domains', pillFrom: '800px' },
   '/renewals': { metric: 'renewals', pillFrom: 'lg' },
   '/activity': { metric: 'activity', pillFrom: 'lg' },
+  '/sales': { metric: 'sales', pillFrom: 'lg' },
   '/settings': {
-    pillFrom: 'lg',
     // The gear is drawn smaller than the other icons, so it's bumped up.
     iconClassName: 'size-[17px]',
   },
@@ -70,6 +83,9 @@ export default function App() {
   const loadSettings = useAppStore((s) => s.loadSettings);
   const loadPurchases = useAppStore((s) => s.loadPurchases);
   const loadListPrices = useAppStore((s) => s.loadListPrices);
+  const loadDomainSpellings = useAppStore((s) => s.loadDomainSpellings);
+  const loadExchangeRates = useAppStore((s) => s.loadExchangeRates);
+  const loadMarkets = useAppStore((s) => s.loadMarkets);
   const loadDomainEvents = useAppStore((s) => s.loadDomainEvents);
   const loadRegistrars = useAppStore((s) => s.loadRegistrars);
   const attachBulk = useAppStore((s) => s.attachBulk);
@@ -92,6 +108,9 @@ export default function App() {
     void loadSettings();
     void loadPurchases();
     void loadListPrices();
+    void loadDomainSpellings();
+    void loadExchangeRates();
+    void loadMarkets();
     void loadDomainEvents();
     // The bell lists sync errors from any page.
     void loadRegistrars();
@@ -100,6 +119,9 @@ export default function App() {
     loadSettings,
     loadPurchases,
     loadListPrices,
+    loadDomainSpellings,
+    loadExchangeRates,
+    loadMarkets,
     loadDomainEvents,
     loadRegistrars,
   ]);
@@ -122,9 +144,9 @@ export default function App() {
   // Mirror the main-process bulk job: pick up one already running (or the last
   // finished one) on launch, then stream item results onto the rows.
   useEffect(() => {
-    void attachBulk();
     const offProgress = window.api.onBulkProgress(applyBulkProgress);
     const offFinished = window.api.onBulkFinished(applyBulkFinished);
+    void attachBulk();
     return () => {
       offProgress();
       offFinished();
@@ -174,6 +196,7 @@ export default function App() {
                 label={label}
                 icon={icon}
                 metric={metric ? metrics[metric] : null}
+                labelOnlyBelow="md"
                 {...options}
               />
             );
@@ -199,10 +222,13 @@ export default function App() {
               title="About this version"
             >
               {/* A serif italic "v", dimmer than the monospace digits (like
-                  the domain names) and set a little apart from them. */}
-              <span className="mr-px font-serif text-[12px] italic opacity-60">
-                v
-              </span>
+                  the domain names) and set a little apart from them. Not
+                  for a dev build (the demo), which has no number. */}
+              {!isDevVersion(appInfo.version) && (
+                <span className="mr-px font-serif text-[12px] italic opacity-60">
+                  v
+                </span>
+              )}
               <span className="font-mono text-[10px]">{appInfo.version}</span>
             </button>
           )}
@@ -212,13 +238,16 @@ export default function App() {
       {/* The window never scrolls: header and status bar stay put and this
           area between them scrolls when a page is taller. Its scrollbar gutter
           is always reserved so pages of different heights line up. The top 8px
-          fades out, so scrolled content doesn't cut off hard at the tabs. */}
-      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable] [mask-image:linear-gradient(to_bottom,transparent,black_8px)] px-4 pt-[22px] pb-4 sm:px-6 sm:pt-[31px]">
+          fades out, so scrolled content doesn't cut off hard at the tabs.
+          Tighter top and bottom in a short window. */}
+      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable] [mask-image:linear-gradient(to_bottom,transparent,black_8px)] px-4 pt-[18px] pb-4 sm:px-6 sm:pt-[27px] short:pt-4 short:pb-2.5">
         <Routes>
           <Route path="/" element={<Domains />} />
           <Route path="/renewals" element={<Renewals />} />
-          <Route path="/sales" element={<Sales />} />
           <Route path="/activity" element={<Activity />} />
+          <Route path="/sales" element={<Sales />} />
+          {/* The Markets tab became Sales (docs/sales-tab.md). */}
+          <Route path="/markets" element={<Navigate to="/sales" replace />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>
       </main>
@@ -238,7 +267,7 @@ export default function App() {
 const NAV_ITEMS = [
   { to: '/', label: 'Domains', icon: Globe },
   { to: '/renewals', label: 'Renewals', icon: CalendarClock },
-  { to: '/sales', label: 'Sales', icon: BarChart3 },
+  { to: '/sales', label: 'Sales', icon: Receipt },
   { to: '/activity', label: 'Activity', icon: History },
   { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ] as const;
@@ -256,6 +285,7 @@ function MobileNav() {
   const {
     sync,
     syncing,
+    syncingShort,
     disabled: syncDisabled,
     title: syncTitle,
   } = useSyncState();
@@ -315,7 +345,7 @@ function MobileNav() {
               <RefreshCw
                 className={cn('size-4 shrink-0', syncing && 'animate-spin')}
               />
-              {syncing ? 'Syncing…' : 'Sync'}
+              {syncing ? syncingShort : 'Sync'}
             </DropdownMenuItem>
           </>
         )}

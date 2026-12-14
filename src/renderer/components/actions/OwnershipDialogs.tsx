@@ -1,7 +1,18 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { toAscii } from '../../../shared/domain-name';
 import type { OwnershipItem } from '../../../shared/ipc';
+import {
+  DEFAULT_CURRENCY,
+  DEFAULT_NUMBER_FORMAT,
+  formatAmountInput,
+  parseLocalizedAmount,
+  parsePurchaseDate,
+  type NumberFormatId,
+} from '../../../shared/money';
 import { useAppStore } from '../../store/app';
+import { MoneyInput } from '../domains/MoneyInput';
+import { Label } from '@/components/ui/label';
 import { ActionDialog, DateField, todayInput } from './ActionDialog';
 
 // The ownership actions, for one name or many. Each is one write however
@@ -12,55 +23,15 @@ const count = (n: number) => `${n} domain${n === 1 ? '' : 's'}`;
 const who = (items: { domainName: string }[]) =>
   items.length === 1 ? items[0].domainName : count(items.length);
 
-/** Mark as Dropped (on a date, today by default), or Archive (now, without
- *  saying why: just a confirmation). */
-export function DispositionDialog({
-  type,
-  items,
-  onDone,
-  onClose,
-}: {
-  type: 'dropped' | 'archived';
-  items: OwnershipItem[];
-  onDone?: () => void;
-  onClose: () => void;
-}) {
-  const setDispositions = useAppStore((s) => s.setDispositions);
-  const [date, setDate] = useState(todayInput);
-  const dropped = type === 'dropped';
-  return (
-    <ActionDialog
-      title={dropped ? 'Mark as Dropped' : 'Archive'}
-      names={items.map((i) => i.domainName)}
-      description={
-        dropped
-          ? 'Moves to Archive as Dropped: you let it go. Nothing changes at the registrar.'
-          : 'Moves to Archive without saying why. Nothing changes at the registrar.'
-      }
-      actionLabel={dropped ? 'Mark as Dropped' : 'Archive'}
-      onConfirm={async () => {
-        await setDispositions(items, type, dropped ? date : null);
-        toast.success(
-          dropped
-            ? `Marked ${who(items)} as Dropped`
-            : `Archived ${who(items)}`,
-        );
-        onDone?.();
-      }}
-      onClose={onClose}
-    >
-      {dropped && (
-        <DateField id="disposition-date" value={date} onChange={setDate} />
-      )}
-    </ActionDialog>
-  );
-}
-
 /**
- * Mark as Sold with no price, for several names at once. (One name gets the
- * sale dialog, which takes the price.)
+ * Record sales for several names at once, at one date and one price: bulk is
+ * for names sold at the same price, and a name sold for a different one is
+ * recorded from its row. A blank price records the sales in one write, to be
+ * priced later from each row; a price records them one by one. Pass only
+ * names with no sale on record: a priced one would replace it. (One name
+ * gets the sale dialog, which also takes fees.)
  */
-export function MarkSoldDialog({
+export function BulkSaleDialog({
   items,
   onDone,
   onClose,
@@ -70,98 +41,99 @@ export function MarkSoldDialog({
   onClose: () => void;
 }) {
   const markSold = useAppStore((s) => s.markSold);
+  const saveSale = useAppStore((s) => s.saveSale);
+  const purchases = useAppStore((s) => s.purchases);
+  const settings = useAppStore((s) => s.settings);
+  const formatId: NumberFormatId =
+    settings?.numberFormat ?? DEFAULT_NUMBER_FORMAT;
   const [date, setDate] = useState(todayInput);
+  const [amount, setAmount] = useState('');
+  const [currency, setCurrency] = useState(
+    settings?.preferredCurrency ?? DEFAULT_CURRENCY,
+  );
+
+  async function record() {
+    // A cleared date is today, for the priced and unpriced alike.
+    const saleDate = parsePurchaseDate(date, 'Sale date') ?? todayInput();
+    const price = parseLocalizedAmount(
+      amount,
+      currency,
+      formatId,
+      'Sale price',
+    );
+    if (!price) await markSold(items, saleDate);
+    else
+      for (const item of items)
+        await saveSale({
+          mark: true,
+          ...(item.resolves ? { resolves: item.resolves } : {}),
+          domainName: item.domainName,
+          saleDate,
+          amount: price,
+          currency,
+          // The note belongs to the name: keep it.
+          notes: purchases[toAscii(item.domainName)]?.notes ?? '',
+        });
+    toast.success(
+      items.length === 1
+        ? `Recorded the sale of ${items[0].domainName}`
+        : `Recorded ${items.length} sales`,
+    );
+    onDone?.();
+  }
+
   return (
     <ActionDialog
-      title="Mark as Sold"
+      title="Record sale"
       names={items.map((i) => i.domainName)}
-      description="Moves to Archive as Sold. Add each sale's price later from its row. Nothing changes at the registrar."
-      actionLabel="Mark as Sold"
-      onConfirm={async () => {
-        await markSold(items, date);
-        toast.success(`Marked ${who(items)} as Sold`);
-        onDone?.();
-      }}
+      description="Records a sale for each name at the date and price below. A name still in one of your accounts stays in Owned as Sold until the buyer takes it. Nothing changes at the registrar."
+      actionLabel="Record sale"
+      focusId="bulk-sale-price"
+      onConfirm={record}
       onClose={onClose}
     >
       <DateField
-        id="mark-sold-date"
-        label="Sale date"
+        id="bulk-sale-date"
+        label="Sale Date"
         value={date}
         onChange={setDate}
       />
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="bulk-sale-price">Sale Price</Label>
+        <MoneyInput
+          id="bulk-sale-price"
+          currency={currency}
+          onCurrencyChange={setCurrency}
+          value={amount}
+          placeholder={formatAmountInput('0', currency, formatId)}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+      </div>
     </ActionDialog>
   );
 }
 
 /**
- * Move back to Owned: undoes Sold, Dropped, or Archived for names an account
- * still holds. A name gone from every account keeps its state, so it's
- * skipped.
+ * Delete everything DomBot holds about names no connected account holds
+ * (imported and Archive names). Pass only those.
  */
-export function RestoreOwnedDialog({
-  names,
-  restorable: restorableNames,
-  onDone,
-  onClose,
-}: {
-  names: string[];
-  /** Those of `names` that can go back: labeled by you, still in an account. */
-  restorable: string[];
-  onDone?: () => void;
-  onClose: () => void;
-}) {
-  const restoreOwned = useAppStore((s) => s.restoreOwned);
-  const restorable = restorableNames.length;
-  const skipped = names.length - restorable;
-  return (
-    <ActionDialog
-      title="Move back to Owned"
-      names={names}
-      description={
-        restorable === 0
-          ? 'None of these is still in one of your accounts with a label to undo. A name that left your accounts stays Sold, Dropped, or Archived.'
-          : `Undoes Sold, Dropped, or Archived${
-              skipped > 0
-                ? `. ${count(skipped)} ${skipped === 1 ? 'isn’t' : 'aren’t'} in any of your accounts and will stay in Archive.`
-                : '.'
-            }`
-      }
-      actionLabel="Move back to Owned"
-      disabled={restorable === 0}
-      onConfirm={async () => {
-        await restoreOwned(restorableNames);
-        toast.success(`Moved ${count(restorable)} back to Owned`);
-        onDone?.();
-      }}
-      onClose={onClose}
-    />
-  );
-}
-
-/** Delete everything DomBot holds about each name. */
 export function DeleteDomainsDialog({
   domains,
   onDone,
   onClose,
 }: {
-  domains: { domainName: string; departed?: boolean }[];
+  domains: { domainName: string }[];
   onDone?: () => void;
   onClose: () => void;
 }) {
   const deleteDomains = useAppStore((s) => s.deleteDomains);
-  const held = domains.some((d) => !d.departed);
   return (
     <ActionDialog
       title="Delete"
       names={domains.map((d) => d.domainName)}
       description={`This removes everything DomBot holds about ${
         domains.length === 1 ? 'the name' : 'these names'
-      }: purchases and sales, notes, activity, folder, and price.${
-        held
-          ? ' A name a connected registrar still has stays in your list, with no history.'
-          : ''
-      }`}
+      }: purchases and sales, notes, activity, folder, and price. Nothing changes at any registrar.`}
       actionLabel="Delete"
       destructive
       onConfirm={async () => {

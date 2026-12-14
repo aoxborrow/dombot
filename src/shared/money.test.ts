@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   formatAmountInput,
   formatMoney,
+  formatMoneyNumber,
   parseCanonicalAmount,
   parseLocalizedAmount,
   parsePurchaseDate,
-  searchCurrencies,
+  currencyOptions,
 } from './money';
 
 describe('formatMoney', () => {
@@ -29,6 +30,31 @@ describe('formatMoney', () => {
     expect(formatAmountInput('1234.56', 'USD', 'si')).toBe('1 234.56');
     expect(formatAmountInput('1234.56', 'CHF', 'ch')).toBe("1'234.56");
     expect(formatAmountInput('1234.56', 'EUR', 'ch-comma')).toBe("1'234,56");
+  });
+});
+
+describe('formatMoneyNumber', () => {
+  it('writes out the currency’s decimals', () => {
+    expect(formatMoneyNumber(45, 'USD', 'USD', 'us')).toBe('$45.00');
+    expect(formatMoneyNumber(11.4, 'USD', 'USD', 'us')).toBe('$11.40');
+    expect(formatMoneyNumber(1500, 'JPY', 'USD', 'us')).toBe('¥1,500 JPY');
+    expect(formatMoneyNumber(1.25, 'KWD', 'USD', 'us')).toBe('KWD1.250');
+  });
+
+  it('rounds a float sum rather than cutting it off', () => {
+    expect(formatMoneyNumber(0.7 + 0.1, 'USD', 'USD', 'us')).toBe('$0.80');
+    expect(formatMoneyNumber(12.999, 'USD', 'USD', 'us')).toBe('$13.00');
+  });
+
+  it('follows the number format and shows a shared symbol’s code', () => {
+    expect(formatMoneyNumber(1234.5, 'EUR', 'EUR', 'eu-dot')).toBe('€1.234,50');
+    expect(formatMoneyNumber(12.99, 'CAD', 'USD', 'us')).toBe('$12.99 CAD');
+  });
+
+  it('rounds to whole amounts and signs a loss', () => {
+    expect(formatMoneyNumber(1240.5, 'USD', 'USD', 'us', true)).toBe('$1,241');
+    expect(formatMoneyNumber(-89.7, 'USD', 'USD', 'us')).toBe('−$89.70');
+    expect(formatMoneyNumber(-0.001, 'USD', 'USD', 'us')).toBe('$0.00');
   });
 });
 
@@ -59,7 +85,7 @@ describe('parse amounts', () => {
   });
 });
 
-describe('dates and currency search', () => {
+describe('dates and currency choices', () => {
   it('accepts a real calendar day', () => {
     expect(parsePurchaseDate('2020-02-29')).toBe('2020-02-29');
     expect(parsePurchaseDate('')).toBeNull();
@@ -67,14 +93,33 @@ describe('dates and currency search', () => {
     expect(() => parsePurchaseDate('03/01/2020')).toThrow(/YYYY-MM-DD/);
   });
 
-  it('leads with the pinned currencies and searches by code or name', () => {
-    expect(
-      searchCurrencies('')
-        .slice(0, 5)
-        .map((c) => c.code),
-    ).toEqual(['USD', 'EUR', 'GBP', 'CNY', 'JPY']);
-    expect(searchCurrencies('US').some((c) => c.code === 'USD')).toBe(true);
-    expect(searchCurrencies('yen').map((c) => c.code)).toContain('JPY');
-    expect(searchCurrencies('yuan').map((c) => c.code)).toContain('CNY');
+  it('leads with the pinned currencies, then the rest by code', () => {
+    const codes = currencyOptions().map((c) => c.code);
+    expect(codes).toHaveLength(30);
+    expect(codes.slice(0, 6)).toEqual([
+      'USD',
+      'EUR',
+      'GBP',
+      'CNY',
+      'JPY',
+      'AUD',
+    ]);
+    expect(codes.at(-1)).toBe('ZAR');
+  });
+
+  it("narrows to a market's currencies, keeping the pinned order", () => {
+    expect(currencyOptions(['EUR', 'USD', 'GBP']).map((c) => c.code)).toEqual([
+      'USD',
+      'EUR',
+      'GBP',
+    ]);
+  });
+
+  it('adds a stored code outside the list at the end, once', () => {
+    expect(currencyOptions(undefined, 'TWD').at(-1)?.code).toBe('TWD');
+    expect(currencyOptions(undefined, 'USD')).toHaveLength(30);
+    expect(currencyOptions(['USD'], 'nope').map((c) => c.code)).toEqual([
+      'USD',
+    ]);
   });
 });

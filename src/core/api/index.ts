@@ -1,14 +1,15 @@
-import { getSalesDetails, setSalesDetails } from '../services/sales-details';
-import { salesDetailsSchema } from '../../shared/sales-details';
-import { broadcastPortfolioChanged } from '../events';
 import { z } from 'zod';
 import type { DombotApi, DomainTarget } from '../../shared/ipc';
-import { clearAll } from '../services/cache';
-import { applyDomainOp } from '../services/domain-ops';
+import { clearAll, clearRegistrarCaches } from '../services/cache';
+import { applyDomainOp, getTransferOut } from '../services/domain-ops';
+import { missingFeatureReason } from '../../shared/domain-ops';
 import {
+  advanceMarketBulk,
   cancelBulk,
+  cancelMarketBulk,
   getBulkJob,
   startBulk,
+  startMarketBulk,
   stepBulk,
 } from '../services/bulk-jobs';
 import {
@@ -17,6 +18,7 @@ import {
   deleteFolder,
   getFolders,
   updateFolder,
+  reorderFolders,
 } from '../services/folders';
 import { getManualPrices, setManualPrice } from '../services/pricing';
 import {
@@ -29,14 +31,22 @@ import {
 import {
   deleteDomains,
   deleteUserEvent,
-  restoreOwned,
   setAlertsDismissed,
-  setDispositions,
+  setDeparturesDropped,
+  setSaleTransferred,
 } from '../services/domain-history';
 import { listEvents } from '../services/domain-events';
 import { getReleaseFeed } from '../services/releases';
+import {
+  getExchangeRateRows,
+  refreshExchangeRates,
+} from '../services/exchange-rates';
 import { getListPrices, setListPrices } from '../services/list-prices';
-import { importDomains, planImport } from '../services/domain-import';
+import {
+  heldNames,
+  importDomains,
+  planImport,
+} from '../services/domain-import';
 import {
   getImportedDomains,
   updateImportedDomain,
@@ -53,10 +63,11 @@ import {
   getDomainDetail,
   getPortfolio,
   getPortfolioPricing,
+  getRegistrarRenewalQuote,
   getRegistrationQuote,
   getRegistrarClient,
   getRegistrarCredentialValues,
-  getRegistrarFeatures,
+  getDomainFeatures,
   getRegistrarMetadata,
   saveRegistrarCredentials,
   setRegistrarEnabledCached,
@@ -82,6 +93,53 @@ import {
 } from '../mcp/oauth';
 import * as s from './schemas';
 import { createAccount, renameAccount } from '../services/accounts';
+import {
+  deleteMarketListings,
+  pushAskingPrices,
+  relistMarketListings,
+  requestMarketVerification,
+  sendSaleMessage,
+  pushSpellings,
+  setMarketListingDefaults,
+  setSaleAuthCode,
+  writeMarketListings,
+} from '../services/markets/writes';
+import {
+  getDomainSpellings,
+  setDomainSpellings,
+} from '../services/domain-spellings';
+import type {
+  MarketBulkTarget,
+  MarketListingChange,
+} from '../../shared/markets';
+import {
+  activeMarketAccounts,
+  connectMarketAccount,
+  linkMarketAccount,
+  getMarketCredentials,
+  marketAdapter,
+  marketAccountViews,
+  removeMarketAccount,
+  renameMarketAccount,
+  setMarketVerification,
+  saveMarketCredentials,
+  setMarketAccountEnabled,
+} from '../services/markets/accounts';
+import { marketCatalog } from '../services/markets/registry';
+import { toAscii } from '../../shared/domain-name';
+import {
+  listingTrafficHistory,
+  marketTraffic,
+} from '../services/markets/traffic';
+import {
+  marketAccountStats,
+  marketListings,
+  marketSales,
+  refreshMarketListings,
+  syncMarketAccount,
+  syncMarkets,
+} from '../services/markets/sync';
+import { broadcastPortfolioChanged } from '../events';
 
 // The API method table: one entry per request/response method of `DombotApi`,
 // each with a zod schema for its arguments and the handler. Hosts generate
@@ -148,7 +206,7 @@ export async function invoke<K extends ApiMethodName>(
   entry: ApiMethod<K>,
   rawArgs: unknown[],
 ): Promise<Result<K>> {
-  const arity = entry.args.items.length;
+  const arity = entry.args.def.items.length;
   const padded =
     rawArgs.length < arity
       ? [...rawArgs, ...new Array<undefined>(arity - rawArgs.length)]
@@ -156,7 +214,7 @@ export async function invoke<K extends ApiMethodName>(
   // JSON preserves omitted middle arguments as null; restore only optional
   // slots whose schema rejects null, keeping meaningful/required nulls intact.
   const restored = padded.map((value, index) => {
-    const schema = entry.args.items[index];
+    const schema = entry.args.def.items[index];
     return value === null &&
       schema?.isOptional() &&
       !schema.safeParse(null).success
@@ -168,10 +226,10 @@ export async function invoke<K extends ApiMethodName>(
   return entry.handler(...(parsed.data as Args<K>));
 }
 
-/** Throws a plain message when the registrar lacks an extended read feature. */
+/** Throws a plain message when the account lacks an extended read feature. */
 function requireFeature(target: DomainTarget, feature: string, what: string) {
-  if (!getRegistrarFeatures(target.registrar).includes(feature)) {
-    throw new Error(`This registrar doesn’t offer ${what} through its API.`);
+  if (!getDomainFeatures(target).includes(feature)) {
+    throw new Error(missingFeatureReason(target.registrar, feature, what));
   }
 }
 
@@ -192,6 +250,7 @@ export type CoreMethodName = Exclude<
   | 'getUpdaterState'
   | 'downloadUpdate'
   | 'installUpdate'
+  | 'showLogFile'
 >;
 
 export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
@@ -205,7 +264,7 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
     // domain counts over a UI that otherwise (correctly) reports no
     // registrars. Drop it and hydrate nothing.
     if (getConfiguredRegistrars().length === 0) {
-      clearAll();
+      clearRegistrarCaches();
       // Imported names aren't registrar data: their pricing stays.
       return { portfolio: null, detail: {}, pricing: getPortfolioPricing() };
     }
@@ -237,6 +296,11 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
 
   // ── Pricing ───────────────────────────────────────────────────────────────
   getPortfolioPricing: method(none, async () => getPortfolioPricing()),
+  getRegistrarRenewalQuote: method(
+    z.tuple([s.domainTarget]),
+    getRegistrarRenewalQuote,
+  ),
+  getExchangeRates: method(none, async () => getExchangeRateRows()),
   getManualPrices: method(none, async () => getManualPrices()),
   setManualPrice: method(
     z.tuple([s.domainName, s.renewalPriceInput.nullable()]),
@@ -248,7 +312,15 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
   // ── Registrars ────────────────────────────────────────────────────────────
   listPortfolio: method(
     z.tuple([z.boolean().optional()]),
-    async (refresh = true) => getPortfolio(refresh),
+    async (refresh = true) => {
+      if (!refresh) return getPortfolio(false);
+      // Rates beside the sync, so they never hold it up.
+      const [portfolio] = await Promise.all([
+        getPortfolio(true),
+        refreshExchangeRates(),
+      ]);
+      return portfolio;
+    },
   ),
   syncRegistrar: method(
     z.tuple([s.registrarName, s.accountId]),
@@ -260,11 +332,14 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
       s.domainName,
       z.boolean().optional(),
       s.accountId,
+      z.boolean().optional(),
     ]),
-    async (name, domainName, refresh = false, accountId) =>
-      getDomainDetail(name, domainName, refresh, accountId),
+    async (name, domainName, refresh = false, accountId, cacheOnly = false) =>
+      getDomainDetail(name, domainName, refresh, accountId, cacheOnly),
   ),
   getRegistrarCatalog: method(none, getRegistrarCatalog),
+  // Resolves, not rejects, when the registrar turns the credentials down, so
+  // its HTTP status reaches the renderer (`ConnectRegistrarResult`).
   connectRegistrarAccount: method(
     z.tuple([
       s.registrarName,
@@ -347,6 +422,10 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
       ).id,
     ).getEmailForwarding(target.domainName);
   }),
+  // The pending sale's transfer-out, behind its Approve transfer. Live too.
+  getTransferOut: method(z.tuple([s.domainTarget]), async (target) =>
+    getTransferOut(target),
+  ),
 
   // ── Bulk jobs ─────────────────────────────────────────────────────────────
   startBulk: method(
@@ -368,6 +447,12 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
     z.tuple([z.string(), s.folderPatch]),
     async (id, patch) => {
       updateFolder(id, patch);
+    },
+  ),
+  reorderFolders: method(
+    z.tuple([z.array(z.string()).max(1000)]),
+    async (ids) => {
+      reorderFolders(ids);
     },
   ),
   deleteFolder: method(z.tuple([z.string()]), async (id) => {
@@ -407,7 +492,16 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
   ),
   importDomains: method(
     z.tuple([s.importRows, s.importApply]),
-    async (rows, options) => importDomains(rows, options),
+    async (rows, options) => {
+      const { spelled, ...done } = importDomains(rows, options);
+      // Capitals the file gave go to the markets that show them, as an
+      // edit in the app does. A refusal there doesn't undo the import.
+      if (spelled.length)
+        await pushSpellings(spelled).catch((err: unknown) =>
+          console.error('[import] sending capitalization to markets', err),
+        );
+      return done;
+    },
   ),
 
   // ── Imported domains ────────────────────────────────────────────────────────
@@ -421,20 +515,184 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
   ),
 
   // ── Asking prices ─────────────────────────────────────────────────────────
-  getSalesDetails: method(none, async () => getSalesDetails()),
-  setSalesDetails: method(
-    z.tuple([s.eventId, salesDetailsSchema]),
-    async (id, details) => {
-      setSalesDetails(id, details);
-      broadcastPortfolioChanged();
-      return getSalesDetails();
+  getListPrices: method(none, async () => getListPrices()),
+  // ── Markets (docs/markets.md) ──────────────────────────────────────────────
+  getMarketCatalog: method(none, async () => marketCatalog()),
+  listMarketAccounts: method(none, async () => marketAccountViews()),
+  connectMarketAccount: method(
+    z.tuple([
+      s.marketId,
+      s.marketCredentials,
+      s.marketLabel.optional(),
+      // null, not omitted: JSON can't leave a gap before `useProxy`.
+      s.accountId.nullable(),
+      z.boolean().optional(),
+    ]),
+    async (market, credentials, label, registrarAccountId, useProxy) => {
+      const account = await connectMarketAccount(
+        market,
+        credentials,
+        label,
+        undefined,
+        registrarAccountId,
+        useProxy,
+      );
+      await syncMarketAccount(account.id);
+      return marketAccountViews();
     },
   ),
-  getListPrices: method(none, async () => getListPrices()),
+  linkMarketAccount: method(
+    z.tuple([s.marketAccountId, s.accountId]),
+    async (id, registrarAccountId) => {
+      await linkMarketAccount(id, registrarAccountId);
+      await syncMarketAccount(id);
+      return marketAccountViews();
+    },
+  ),
+  renameMarketAccount: method(
+    z.tuple([s.marketAccountId, s.marketLabel]),
+    async (id, label) => {
+      await renameMarketAccount(id, label);
+      return marketAccountViews();
+    },
+  ),
+  setMarketVerification: method(
+    z.tuple([s.marketAccountId, s.verificationValue]),
+    async (id, pasted) => {
+      await setMarketVerification(id, pasted);
+      return marketAccountViews();
+    },
+  ),
+  setMarketAccountEnabled: method(
+    z.tuple([s.marketAccountId, z.boolean()]),
+    async (id, enabled) => {
+      await setMarketAccountEnabled(id, enabled);
+      if (enabled) await syncMarketAccount(id);
+      else broadcastPortfolioChanged();
+      return marketAccountViews();
+    },
+  ),
+  getMarketCredentials: method(z.tuple([s.marketAccountId]), async (id) =>
+    getMarketCredentials(id),
+  ),
+  saveMarketCredentials: method(
+    z.tuple([s.marketAccountId, s.marketCredentials, z.boolean().optional()]),
+    async (id, credentials, useProxy) => {
+      await saveMarketCredentials(id, credentials, useProxy);
+      await syncMarketAccount(id);
+      return marketAccountViews();
+    },
+  ),
+  removeMarketAccount: method(z.tuple([s.marketAccountId]), async (id) => {
+    await removeMarketAccount(id);
+    broadcastPortfolioChanged();
+    return marketAccountViews();
+  }),
+  syncMarketAccount: method(
+    z.tuple([s.marketAccountId.optional()]),
+    async (id) => {
+      if (id) await syncMarketAccount(id);
+      else await syncMarkets();
+      return marketAccountViews();
+    },
+  ),
+  getMarketListings: method(none, async () => marketListings()),
+  getMarketSales: method(none, async () => marketSales()),
+  getMarketTraffic: method(none, async () => {
+    const accounts = activeMarketAccounts();
+    return marketTraffic(
+      new Map(accounts.map((a) => [a.id, a.market])),
+      accounts.flatMap((a) => marketAccountStats(a.id)),
+    );
+  }),
+  getListingTrafficHistory: method(z.tuple([s.marketNames]), async (names) =>
+    listingTrafficHistory(
+      new Set(activeMarketAccounts().map((a) => a.id)),
+      new Set(names.map((name) => toAscii(name))),
+    ),
+  ),
+  writeMarketListings: method(
+    z.tuple([s.marketAccountId, s.marketListingChanges]),
+    async (id, changes) =>
+      writeMarketListings(id, changes as MarketListingChange[]),
+  ),
+  pushMarketPrices: method(
+    z.tuple([s.marketAccountId, s.marketNames]),
+    async (id, names) => pushAskingPrices(id, names),
+  ),
+  deleteMarketListings: method(
+    z.tuple([s.marketAccountId, s.marketNames]),
+    async (id, names) => deleteMarketListings(id, names),
+  ),
+  startMarketBulk: method(
+    z.tuple([s.marketBulkTargets, s.marketBulkOp]),
+    async (targets, op) => startMarketBulk(targets as MarketBulkTarget[], op),
+  ),
+  // The web host's Worker can't drive a job between requests, so each poll
+  // runs it a little (a few names on Atom); the desktop drives it itself.
+  advanceMarketBulk: method(none, async () => advanceMarketBulk(10_000)),
+  cancelMarketBulk: method(z.tuple([z.string()]), async (jobId) => {
+    cancelMarketBulk(jobId);
+  }),
+  relistMarketListings: method(
+    z.tuple([s.marketAccountId, s.marketNames, s.relistMode.optional()]),
+    async (id, names, mode) => relistMarketListings(id, names, mode),
+  ),
+  refreshMarketListings: method(z.tuple([s.marketNames]), async (names) =>
+    refreshMarketListings(names),
+  ),
+  requestMarketVerification: method(
+    z.tuple([s.marketAccountId, s.marketNames]),
+    async (id, names) => requestMarketVerification(id, names),
+  ),
+  setMarketSaleAuthCode: method(
+    z.tuple([
+      s.marketAccountId,
+      z.string().min(1).max(100),
+      z.string().max(200).optional(),
+    ]),
+    async (id, saleId, authCode) => setSaleAuthCode(id, saleId, authCode),
+  ),
+  sendMarketSaleMessage: method(
+    z.tuple([
+      s.marketAccountId,
+      z.string().min(1).max(100),
+      z.string().min(1).max(1000),
+    ]),
+    async (id, saleId, message) => sendSaleMessage(id, saleId, message),
+  ),
+  getMarketListingDefaults: method(z.tuple([s.marketAccountId]), async (id) => {
+    const adapter = marketAdapter(id);
+    if (!adapter.getListingDefaults) {
+      throw new Error(
+        `Listing defaults are not supported for ${adapter.market}.`,
+      );
+    }
+    return { ...(await adapter.getListingDefaults()) };
+  }),
+  setMarketListingDefaults: method(
+    z.tuple([s.marketAccountId, s.marketListingDefaults]),
+    async (id, settings) => setMarketListingDefaults(id, settings),
+  ),
+
   setListPrices: method(z.tuple([s.listPriceInputs]), async (inputs) => {
     setListPrices(inputs);
     return getListPrices();
   }),
+
+  // ── Capitalization ────────────────────────────────────────────────────────
+  getDomainSpellings: method(none, async () => getDomainSpellings()),
+  setDomainSpellings: method(
+    z.tuple([s.domainSpellingInputs]),
+    async (inputs) => {
+      setDomainSpellings(inputs);
+      // Every name asked about, changed or not: saving again retries a
+      // market that refused it before. Listings that already show it are
+      // skipped.
+      const marketErrors = await pushSpellings(inputs.map((i) => i.domainName));
+      return { spellings: getDomainSpellings(), marketErrors };
+    },
+  ),
 
   lookupRegistrations: method(z.tuple([s.domainNameList]), async (names) =>
     lookupRegistrations(names),
@@ -448,24 +706,10 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
   // ── Domain history (events) ───────────────────────────────────────────────
   // Every change returns the whole log, so the caller refreshes in one call.
   getDomainEvents: method(none, async () => listEvents()),
-  setDispositions: method(
-    z.tuple([s.ownershipItems, s.disposition, s.optionalDay]),
-    async (items, type, date) => {
-      setDispositions(items, type, date);
-      return listEvents();
-    },
-  ),
   markSold: method(
     z.tuple([s.ownershipItems, s.optionalDay]),
     async (items, date) => {
       markSold(items, date);
-      return listEvents();
-    },
-  ),
-  restoreOwned: method(
-    z.tuple([s.domainNameList.min(1)]),
-    async (domainNames) => {
-      restoreOwned(domainNames);
       return listEvents();
     },
   ),
@@ -476,6 +720,20 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
       return listEvents();
     },
   ),
+  setDeparturesDropped: method(
+    z.tuple([z.array(s.eventId).min(1).max(5000), z.boolean()]),
+    async (ids, dropped) => {
+      setDeparturesDropped(ids, dropped);
+      return listEvents();
+    },
+  ),
+  setSaleTransferred: method(
+    z.tuple([s.eventId, z.boolean()]),
+    async (id, transferred) => {
+      setSaleTransferred(id, transferred);
+      return listEvents();
+    },
+  ),
   deleteUserEvent: method(z.tuple([s.eventId]), async (id) => {
     deleteUserEvent(id);
     return listEvents();
@@ -483,7 +741,7 @@ export const coreMethods: { [K in CoreMethodName]: ApiMethod<K> } = {
   deleteDomains: method(
     z.tuple([s.domainNameList.min(1)]),
     async (domainNames) => {
-      deleteDomains(domainNames);
+      deleteDomains(domainNames, new Set(heldNames().keys()));
       return listEvents();
     },
   ),

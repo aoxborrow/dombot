@@ -1,4 +1,8 @@
-import type { CurrencyCode } from './currencies';
+import {
+  isRateCurrency,
+  notConvertible,
+  type CurrencyCode,
+} from './currencies';
 import { wholeAmount } from './list-prices';
 import { detectDelimiter, parseCsv, unguardCell } from './csv';
 import {
@@ -14,6 +18,7 @@ import {
   fitAmount,
   hasAmbiguousDates,
   looksLikeDomain,
+  nameInCell,
   readBoolean,
   readCurrency,
   readDate,
@@ -26,8 +31,8 @@ import {
   statusWord,
   type DateOrder,
   type ImportStatus,
-  type RegistrarName,
 } from './import-values';
+import { typedSpelling } from './domain-spelling';
 import type { ImportRow } from './ipc';
 import type { NumberFormatId } from './money';
 
@@ -127,10 +132,16 @@ export interface ImportSetup {
   defaults: ImportDefaults;
 }
 
+export interface RegistrarName {
+  id: string;
+  displayName: string;
+}
+
 export interface ImportContext {
   preferredCurrency: string;
   numberFormat: NumberFormatId;
-  /** The registrars DomBot knows, for matching a registrar cell. */
+  /** The user's registrars, for the default registrar picker. Cells match
+   *  every registrar DomBot knows (`readRegistrar`). */
   registrars: RegistrarName[];
   /** `YYYY-MM-DD`, for "in the future" warnings. */
   today: string;
@@ -265,6 +276,9 @@ function readRow(
     const currency =
       named[0] ?? stated ?? readCurrency(setup.defaults.currency, pref);
     if (!currency) throw new Error(`${label(fields[0])}: choose a currency.`);
+    // Stored codes outside the 30 still read, so the reason is specific.
+    if (!isRateCurrency(currency))
+      throw new Error(`${label(fields[0])}: ${notConvertible(currency)}`);
     const amounts: Partial<Record<ImportField, string>> = {};
     for (const [f, m] of read)
       if (m) amounts[f] = at(f, () => fitAmount(m.value, currency));
@@ -274,7 +288,7 @@ function readRow(
   const row: ImportRow = { line, domain };
   const status =
     at('status', () => readStatus(cells.status ?? '')) ?? setup.defaults.status;
-  if (status) row.status = status;
+  if (status && status !== 'owned') row.status = status;
   const folder = cells.folder?.trim().split(/\s*[;|]\s*/)[0];
   const folderName =
     folder && !/^(\(no folder\)|none|-|—)$/i.test(folder)
@@ -286,9 +300,7 @@ function readRow(
 
   const registrarCell =
     cells.registrar?.trim() || setup.defaults.registrar?.trim();
-  const registrar = registrarCell
-    ? readRegistrar(registrarCell, ctx.registrars)
-    : null;
+  const registrar = registrarCell ? readRegistrar(registrarCell) : null;
   const registration: NonNullable<ImportRow['registration']> = {};
   if (registrar && 'id' in registrar) registration.registrar = registrar.id;
   if (registrar && 'label' in registrar)
@@ -393,6 +405,7 @@ const MERGE_FIELD: Record<string, string> = {
   status: 'status',
   folder: 'folder',
   notes: 'note',
+  spelling: 'capitalization',
   'registration.registrar': 'registrar',
   'registration.registrarLabel': 'registrar',
   'registration.createdDate': 'created date',
@@ -414,6 +427,7 @@ function flatten(row: ImportRow): Flat {
     if (value !== undefined) out[key] = value;
   };
   put('status', row.status);
+  put('spelling', row.spelling);
   put('folder', row.folder);
   put('notes', row.notes);
   for (const [k, v] of Object.entries(row.registration ?? {}))
@@ -439,6 +453,7 @@ function unflatten(line: number, domain: string, flat: Flat): ImportRow {
     return entries.length > 0 ? Object.fromEntries(entries) : undefined;
   };
   if (flat.status) row.status = flat.status as ImportRow['status'];
+  if (flat.spelling) row.spelling = flat.spelling as string;
   if (flat.folder) row.folder = flat.folder as string;
   if (flat.notes) row.notes = flat.notes as string;
   const registration = group('registration');
@@ -545,6 +560,29 @@ export function buildRows(
       });
       continue;
     }
+    // The name as typed, when it has capitals: the Domain cell, or the IDN
+    // cell for a name only Unicode can capitalize. A cell in capitals from
+    // end to end (EXAMPLE.COM) is how some registrars export every name,
+    // not a capitalization anyone chose, so it's left out, except in
+    // DomBot's own export, which writes yours. Capitals in a punycode
+    // (xn--) label say nothing about its Unicode letters, so a cell with
+    // one is left out; capitals on its other labels count.
+    const ownExport = setup.format?.id === 'dombot';
+    const spelling = [
+      domainCol !== -1 ? cells[domainCol] : '',
+      idnCol !== -1 ? cells[idnCol] : '',
+    ]
+      .map((cell) => nameInCell(cell ?? ''))
+      .filter(
+        (typed) =>
+          !typed
+            .split('.')
+            .some((label) => /^xn--/i.test(label) && /[A-Z]/.test(label)) &&
+          (ownExport || typed !== typed.toUpperCase()),
+      )
+      .map((typed) => typedSpelling(domain, typed))
+      .find(Boolean);
+    if (spelling) row.spelling = spelling;
     for (const message of [...warnings, ...rowWarnings(row, ctx.today)])
       issues.push({ line, domain, level: 'warning', message });
 

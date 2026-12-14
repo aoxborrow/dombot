@@ -12,12 +12,24 @@ import type {
   DomainSource,
   ListPrice,
   PriceSource,
+  RegistrarMeta,
   RenewalPricing,
 } from '../../shared/ipc';
 import { toAscii } from '../../shared/domain-name';
-import { reportsPrivacy } from '../../shared/domain-ops';
-import { HIDDEN_FOLDER_ID, STALE_AFTER_MS } from '../../shared/ipc';
-import type { ArchiveLabel, Ownership } from '../../shared/ownership';
+import { reportsLock, reportsPrivacy } from '../../shared/domain-ops';
+import { STALE_AFTER_MS } from '../../shared/ipc';
+import {
+  hasAskingRange,
+  matchesAsking,
+  type AskingFilter,
+  type AskingKind,
+} from '../../shared/list-prices';
+import {
+  standingOf,
+  type ArchiveLabel,
+  type Ownership,
+  type Standing,
+} from '../../shared/ownership';
 
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 500;
@@ -49,6 +61,23 @@ export interface QueryArgs {
   folder?: string;
   nameContains?: string;
   nameserverContains?: string;
+  /** Only names listed on this market (any status), per the last market sync. */
+  listedOn?: string;
+  /** Only names not listed on this market. */
+  notListedOn?: string;
+  /** Only names whose asking price has any of these (as the Domains Pricing
+   *  filter). */
+  askingPrice?: AskingKind[];
+  /** BIN price, minimum offer and floor bounds, whole amounts. A bound needs the
+   *  name to have that amount. */
+  binMin?: number;
+  binMax?: number;
+  minOfferMin?: number;
+  minOfferMax?: number;
+  floorMin?: number;
+  floorMax?: number;
+  /** The bounds only match prices in this currency. */
+  priceCurrency?: string;
   autoRenew?: boolean;
   locked?: boolean;
   privacy?: boolean;
@@ -101,6 +130,10 @@ export interface RowExtras {
   purchases?: Record<string, DomainPurchase>;
   listPrices?: Record<string, ListPrice>;
   pricing?: Record<string, RenewalPricing>;
+  /** Each listed name's markets, keyed by `toAscii(name)`. */
+  listedMarkets?: Map<string, Set<string>>;
+  /** The registration lookup's cached answers (Archive's Deleted). */
+  registered?: Map<string, boolean>;
 }
 
 /** Only the fields an agent needs for a row — drops `syncedAt`/`deleted`, adds
@@ -119,16 +152,22 @@ export interface QueryRow {
    *  account reports it, so the registrar tools can't act on it. */
   source: DomainSource;
   domainName: string;
-  /** `archive`: sold, dropped, archived, or removed from your accounts. */
+  /** `archive`: no longer yours (docs/owned-and-archive.md). */
   ownership: 'owned' | 'archive';
-  /** Why it's in Archive; `removed` is a removal you haven't labeled. */
+  /**
+   * Why it's in Archive: `sold`, `deleted` (the lookup says nobody holds
+   * it), `expired` (it left after its expiry), `dropped` (it left early and
+   * you marked it dropped), or `removed` (it left early with no sale
+   * recorded; the one to review).
+   */
   archiveLabel: ArchiveLabel | null;
-  /** Whether an account still reports it (a sale in escrow can be in Archive
-   *  and still in your account). When false, the fields an account reports
-   *  are empty and the registrar is the last one it was seen at. */
+  /** Owned, auto-renew off, and expiring within 30 days. */
+  expiring: boolean;
+  /** A sale recorded on a name you still hold: the buyer hasn't taken it. */
+  salePending: boolean;
+  /** Whether an account still reports it. When false, the fields an account
+   *  reports are empty and the registrar is the last one it was seen at. */
   inAccount: boolean;
-  /** In the Hidden folder: still yours, and still renews. */
-  hidden: boolean;
   status: string;
   createdDate: Date | null;
   expirationDate: Date | null;
@@ -165,13 +204,25 @@ export interface QueryMeta {
   registrars: string[];
   /** Registrars whose last sync errored — their domains may be missing/stale. */
   errors: SyncError[];
+  /** Active accounts whose own last sync is missing or past the staleness
+   *  threshold, even when another account synced since. */
+  staleAccounts?: StaleAccount[];
+}
+
+/** An active account whose domains may be out of date. */
+export interface StaleAccount {
+  registrar: string;
+  accountId?: string;
+  lastSyncedAt: number | null;
 }
 
 export interface QueryResult extends QueryMeta {
   /** Total matches before paging. */
   total: number;
-  /** True when the data is missing or past the staleness threshold. */
+  /** True when the data is missing, past the staleness threshold, or any
+   *  active account is (see staleAccounts). */
   stale: boolean;
+  staleAccounts: StaleAccount[];
   rows: QueryRow[];
 }
 
@@ -186,22 +237,39 @@ export function isStaleAt(fetchedAt: number | null): boolean {
   return fetchedAt == null || Date.now() - fetchedAt >= STALE_AFTER_MS;
 }
 
+/** Active (configured, enabled) accounts whose own last sync is missing or past
+ *  the staleness threshold. The headline fetchedAt is the newest sync, so one
+ *  account syncing would otherwise hide the rest going stale. A failed account
+ *  is left out: it's already reported in `errors`. */
+export function staleAccounts(meta: RegistrarMeta[]): StaleAccount[] {
+  return meta
+    .filter(
+      (r) =>
+        r.configured &&
+        r.enabled &&
+        r.sync.lastError == null &&
+        isStaleAt(r.sync.lastSyncedAt),
+    )
+    .map((r) => ({
+      registrar: r.name,
+      accountId: r.accountId,
+      lastSyncedAt: r.sync.lastSyncedAt,
+    }));
+}
+
 /** Normalizes a TLD filter ("com" / ".com" / "example.com" → the suffix to match). */
 function tldSuffix(tld: string): string {
   const t = tld.trim().toLowerCase().replace(/^\./, '');
   return `.${t}`;
 }
 
-/** Resolves a folder filter (name / id / "Hidden") to the folderId to match, or
- *  null when it names no known folder (→ the query returns no rows). */
+/** Resolves a folder filter (name / id) to the folderId to match, or null
+ *  when it names no known folder (→ the query returns no rows). */
 export function resolveFolderId(
   param: string,
   folders: FolderRef[],
 ): string | null {
-  const p = param.trim();
-  if (param === HIDDEN_FOLDER_ID || p.toLowerCase() === 'hidden')
-    return HIDDEN_FOLDER_ID;
-  const lower = p.toLowerCase();
+  const lower = param.trim().toLowerCase();
   const match =
     folders.find((f) => f.id === param) ??
     folders.find((f) => f.name.toLowerCase() === lower);
@@ -224,13 +292,22 @@ export function queryPortfolio(
   ownership: Map<string, Ownership> = new Map(),
   extras: RowExtras = {},
 ): QueryResult {
-  const labelOf = (d: Domain): ArchiveLabel | null =>
-    ownership.get(toAscii(d.domainName))?.label ?? null;
+  const now = Date.now();
+  const standing = new Map<Domain, Standing>();
+  const standingFor = (d: Domain): Standing => {
+    let s = standing.get(d);
+    if (!s) {
+      const key = toAscii(d.domainName);
+      s = standingOf(d, ownership.get(key), extras.registered?.get(key), now);
+      standing.set(d, s);
+    }
+    return s;
+  };
+  const labelOf = (d: Domain): ArchiveLabel | null => standingFor(d).label;
   const scope = args.ownership ?? 'owned';
   const folderNameFor = (d: Domain): string | null => {
     const id = assignments[toAscii(d.domainName)];
     if (!id) return null;
-    if (id === HIDDEN_FOLDER_ID) return 'Hidden';
     return folders.find((f) => f.id === id)?.name ?? null;
   };
 
@@ -245,6 +322,14 @@ export function queryPortfolio(
     args.expiresBefore != null ? Date.parse(args.expiresBefore) : undefined;
   const after =
     args.expiresAfter != null ? Date.parse(args.expiresAfter) : undefined;
+  const asking: AskingFilter = {
+    kinds: args.askingPrice,
+    bin: { min: args.binMin ?? null, max: args.binMax ?? null },
+    minOffer: { min: args.minOfferMin ?? null, max: args.minOfferMax ?? null },
+    floor: { min: args.floorMin ?? null, max: args.floorMax ?? null },
+    currency: args.priceCurrency?.toUpperCase(),
+  };
+  const askingSet = !!args.askingPrice?.length || hasAskingRange(asking);
   const withinCutoff =
     args.expiringWithinDays != null
       ? Date.now() + args.expiringWithinDays * 86_400_000
@@ -258,8 +343,8 @@ export function queryPortfolio(
   };
 
   const filtered = domains.filter((d) => {
-    // Owned vs Archive, as on the Domains page: a name with an Archive label
-    // is in Archive, even while an account still reports it.
+    // Owned vs Archive, as on the Domains page: a name an account holds is
+    // always Owned.
     const label = labelOf(d);
     if (scope === 'owned' && label) return false;
     if (scope === 'archive' && !label) return false;
@@ -285,6 +370,17 @@ export function queryPortfolio(
       !d.nameservers.some((ns) => ns.toLowerCase().includes(nsNeedle))
     )
       return false;
+    if (args.listedOn != null || args.notListedOn != null) {
+      const markets = extras.listedMarkets?.get(toAscii(d.domainName));
+      if (args.listedOn != null && !markets?.has(args.listedOn)) return false;
+      if (args.notListedOn != null && markets?.has(args.notListedOn))
+        return false;
+    }
+    if (
+      askingSet &&
+      !matchesAsking(extras.listPrices?.[toAscii(d.domainName)], asking)
+    )
+      return false;
     // A name no account reports has no settings to match, except an imported
     // name's auto-renew when you've said what it is.
     const reported = !d.departed && d.source !== 'imported';
@@ -296,7 +392,11 @@ export function queryPortfolio(
     )
       return false;
     if (args.autoRenew != null && d.autoRenew !== args.autoRenew) return false;
-    if (args.locked != null && d.locked !== args.locked) return false;
+    if (
+      args.locked != null &&
+      (!reportsLock(d.registrar) || d.locked !== args.locked)
+    )
+      return false;
     if (
       args.privacy != null &&
       (!reportsPrivacy(d.registrar) || d.privacy !== args.privacy)
@@ -377,8 +477,9 @@ export function queryPortfolio(
       domainName: d.domainName,
       ownership: label ? 'archive' : 'owned',
       archiveLabel: label,
+      expiring: standingFor(d).expiring,
+      salePending: standingFor(d).salePending,
       inAccount,
-      hidden: assignments[toAscii(d.domainName)] === HIDDEN_FOLDER_ID,
       status: d.status,
       createdDate: d.createdDate,
       expirationDate: d.expirationDate,
@@ -386,7 +487,7 @@ export function queryPortfolio(
       // An imported name's auto-renew is what you told DomBot, if anything.
       autoRenew:
         inAccount || (imported && !d.autoRenewUnknown) ? d.autoRenew : null,
-      locked: inAccount ? d.locked : null,
+      locked: inAccount && reportsLock(d.registrar) ? d.locked : null,
       privacy: inAccount && reportsPrivacy(d.registrar) ? d.privacy : null,
       nameservers: d.nameservers,
       folder: folderNameFor(d),
@@ -425,7 +526,8 @@ export function queryPortfolio(
     fetchedAt: meta.fetchedAt,
     registrars: meta.registrars,
     errors: meta.errors,
-    stale: isStaleAt(meta.fetchedAt),
+    stale: isStaleAt(meta.fetchedAt) || (meta.staleAccounts?.length ?? 0) > 0,
+    staleAccounts: meta.staleAccounts ?? [],
     rows,
   };
 }

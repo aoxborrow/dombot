@@ -6,6 +6,7 @@ import {
   type CurrencyCode,
 } from './currencies';
 import { isDomainKey, toAscii } from './domain-name';
+import { resolveRegistrar } from './registrar-mapping';
 
 // Reading the values real files hold (docs/domain-import-export.md,
 // "Values"): every spelling a registrar, marketplace, or spreadsheet writes,
@@ -13,6 +14,15 @@ import { isDomainKey, toAscii } from './domain-name';
 // message is shown on the row; blank always reads as null ("keep").
 
 // ── domains ─────────────────────────────────────────────────────────────────
+
+/** A Domain cell's name as typed: no quotes, protocol or path. */
+export function nameInCell(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+    .replace(/[/?#].*$/, '');
+}
 
 /**
  * A domain cell as its ASCII key. Takes Unicode or punycode, any case, a
@@ -22,9 +32,7 @@ import { isDomainKey, toAscii } from './domain-name';
 export function readDomain(raw: string): string | null {
   const cell = raw.trim().replace(/^["']+|["']+$/g, '');
   if (!cell) return null;
-  const key = toAscii(
-    cell.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/[/?#].*$/, ''),
-  );
+  const key = toAscii(nameInCell(cell));
   if (!isDomainKey(key)) throw new Error(`“${cell}” is not a domain name.`);
   const registrable = getDomain(key);
   if (registrable && registrable !== key) {
@@ -380,8 +388,12 @@ export function readBoolean(raw: string): boolean | null {
   throw new Error(`${raw.trim()} isn't yes or no.`);
 }
 
-export type ImportStatus =
-  'owned' | 'sold' | 'dropped' | 'archived' | 'removed';
+/**
+ * `sold` records a sale and `owned` writes nothing. `ignored` is a word for
+ * a state DomBot works out itself (Expired, Dropped, Deleted, Archived, …):
+ * accepted so older files still import, and otherwise ignored.
+ */
+export type ImportStatus = 'owned' | 'sold' | 'ignored';
 
 const STATUS_WORDS: Record<string, ImportStatus> = {
   owned: 'owned',
@@ -391,13 +403,15 @@ const STATUS_WORDS: Record<string, ImportStatus> = {
   held: 'owned',
   inaccount: 'owned',
   sold: 'sold',
-  dropped: 'dropped',
-  deleted: 'dropped',
-  expired: 'dropped',
-  lapsed: 'dropped',
-  released: 'dropped',
-  archived: 'archived',
-  removed: 'removed',
+  dropped: 'ignored',
+  deleted: 'ignored',
+  expired: 'ignored',
+  expiring: 'ignored',
+  lapsed: 'ignored',
+  released: 'ignored',
+  archived: 'ignored',
+  removed: 'ignored',
+  hidden: 'ignored',
 };
 
 /** An ownership status word, or null when the cell isn't one. */
@@ -455,43 +469,20 @@ export function readYears(raw: string): number | null {
 
 // ── registrars ──────────────────────────────────────────────────────────────
 
-export interface RegistrarName {
-  id: string;
-  displayName: string;
-}
-
-const COMPANY =
-  /\b(inc|llc|ltd|limited|gmbh|corp|corporation|co|company|sa|sas|ag|bv|plc|pty|srl|sl)\b/g;
-
-function registrarKeys(raw: string): string[] {
-  const lower = raw.toLowerCase().replace(COMPANY, ' ');
-  const whole = lower.replace(/[^a-z0-9]/g, '');
-  const noTld = lower
-    .replace(/\.(com|net|org|io|co|biz|info|us|eu|ca)\b/g, ' ')
-    .replace(/[^a-z0-9]/g, '');
-  return [...new Set([whole, noTld])].filter(Boolean);
-}
-
 /**
- * A registrar cell as one DomBot knows (its id), matched on the id, display
- * name, website, or legal name ("GoDaddy.com, LLC", "Dynadot LLC");
- * anything else is kept as free text.
+ * A registrar cell as a built-in registrar (its id), matched through
+ * data/registrar-mapping.json on its id, display name, legal names and old
+ * names ("GoDaddy.com, LLC", "Wild West Domains, LLC"); any other is kept as
+ * text, under our formatted name when the mapping has one.
  */
 export function readRegistrar(
   raw: string,
-  known: RegistrarName[],
 ): { id: string } | { label: string } | null {
-  const cell = raw.trim();
-  if (!cell) return null;
-  const keys = registrarKeys(cell);
-  for (const r of known) {
-    const theirs = new Set([
-      ...registrarKeys(r.id),
-      ...registrarKeys(r.displayName),
-    ]);
-    if (keys.some((k) => theirs.has(k))) return { id: r.id };
-  }
-  return { label: cell.slice(0, 100) };
+  const hit = resolveRegistrar({ name: raw });
+  if (!hit) return null;
+  return hit.registrar
+    ? { id: hit.registrar }
+    : { label: hit.label.slice(0, 100) };
 }
 
 /** True when `code` is a currency DomBot records. */

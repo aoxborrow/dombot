@@ -2,7 +2,7 @@ import type { RegistrationLookup } from '../../shared/ipc';
 import { toAscii } from '../../shared/domain-name';
 import { userAgentHeaders } from '../app-info';
 import { Namespace } from '../storage/namespace';
-import { resolveRegistrar } from './registrar-mapping';
+import { resolveRegistrar } from '../../shared/registrar-mapping';
 
 // Public registration data for names that have left your accounts. Archive
 // uses it so created and expires keep moving after you no longer hold the
@@ -216,4 +216,26 @@ export async function lookupRegistrations(
     out[key] = withMappedRegistrar(row);
   });
   return out;
+}
+
+/**
+ * What the last lookup said about each name being registered, from the cache
+ * alone (no network): `toAscii` name → registered. Archive's Deleted label
+ * reads it outside the app (MCP, export).
+ */
+export function cachedRegistered(): Map<string, boolean> {
+  const out = new Map<string, boolean>();
+  for (const [key, row] of Object.entries(store.all()))
+    if (row && typeof row.registered === 'boolean')
+      out.set(key, row.registered);
+  return out;
+}
+
+/** Store lookups as if just fetched (the demo, whose names aren't real). */
+export function rememberRegistrationLookups(
+  rows: Record<string, RegistrationLookup>,
+): void {
+  void store.setMany(
+    Object.entries(rows).map(([name, row]) => [toAscii(name), row]),
+  );
 }

@@ -26,6 +26,23 @@ export interface RegistrarHelp {
   /** Per-field guidance keyed by `ConfigField.name`, shown between the label
    *  and the input. Fields with no entry show nothing. */
   fields: Record<string, string>;
+  /** The collapsed Optional section's title, and what its settings are for,
+   *  shown at its top. Only registrars with Optional fields have one. */
+  optional?: { title: string; summary: string };
+}
+
+/**
+ * A connection test's failure message, with a hint where the registrar's error
+ * misleads. Namefi answers an invalid API key with a server error, not a 401.
+ */
+export function connectFailureMessage(
+  registrar: RegistrarName,
+  message: string,
+  status?: number,
+): string {
+  return registrar === 'namefi' && status !== undefined && status >= 500
+    ? `${message}. Namefi also returns this for an invalid API key, so check the key first.`
+    : message;
 }
 
 // Exhaustive over RegistrarName so adding a registrar to the library forces a
@@ -53,7 +70,7 @@ export const REGISTRAR_HELP: Record<RegistrarName, RegistrarHelp> = {
   cloudflare: {
     summary:
       'A user API token with the account-level Registrar permission (Read ' +
-      'and Edit), plus the ID of the account that holds your domains.',
+      'and Edit).',
     links: [
       {
         label: 'Create an API token',
@@ -103,7 +120,7 @@ export const REGISTRAR_HELP: Record<RegistrarName, RegistrarHelp> = {
   godaddy: {
     summary:
       'A Personal Access Token (PAT) generated from the GoDaddy developer ' +
-      'dashboard. The older API Key/Secret pair is not supported.',
+      'dashboard.',
     links: [
       { label: 'Developer dashboard', url: 'https://developer.godaddy.com/' },
       {
@@ -111,7 +128,16 @@ export const REGISTRAR_HELP: Record<RegistrarName, RegistrarHelp> = {
         url: 'https://developer.godaddy.com/en/docs/api-users/auth',
       },
     ],
-    fields: {},
+    fields: {
+      customerId: 'The numeric Customer ID shown in your GoDaddy account.',
+    },
+    optional: {
+      title: 'Optional GoDaddy v2 API (Legacy)',
+      summary:
+        'Only used for two features: URL forwarding and approving ' +
+        'transfer-outs. Both go through GoDaddy’s older v2 API. Everything ' +
+        'else works with the PAT alone.',
+    },
   },
 
   namebright: {
@@ -151,7 +177,7 @@ export const REGISTRAR_HELP: Record<RegistrarName, RegistrarHelp> = {
 
   namecom: {
     summary:
-      'Use your Name.com username and a production API token. If your account uses two-step verification, enable API Access in its security settings.',
+      'A production API token. If your account uses two-step verification, enable API Access in its security settings.',
     links: [
       {
         label: 'API token settings',
@@ -162,6 +188,20 @@ export const REGISTRAR_HELP: Record<RegistrarName, RegistrarHelp> = {
       apiToken:
         'Use a token from the Production section, not the Development/Test token.',
     },
+  },
+
+  namefi: {
+    summary:
+      'Create a Plain API Key in your Namefi account. Both email-held and NFT-held domains are included. Keys can spend your NFSC balance and charge your saved card. Privacy and transfer-lock state are not reported. Use Namefi for manual renewal, transfers and nameserver changes.',
+
+    links: [
+      { label: 'Create an API key', url: 'https://namefi.io/api-keys' },
+      {
+        label: 'Namefi API documentation',
+        url: 'https://api.namefi.io/v-next/openapi/doc',
+      },
+    ],
+    fields: { apiKey: 'Use a Plain API Key beginning with `nfk_`.' },
   },
 
   namesilo: {
@@ -192,6 +232,24 @@ export const REGISTRAR_HELP: Record<RegistrarName, RegistrarHelp> = {
       {
         label: 'API Manager',
         url: 'https://www.spaceship.com/application/api-manager/',
+      },
+    ],
+    fields: {},
+  },
+
+  unstoppable: {
+    summary:
+      'An MCP API key from Account Settings › Advanced (it starts with ' +
+      '`ud_mcp_`). Only regular (ICANN) domains are listed, not web3 names. ' +
+      'Registration, renewal, transfers and contacts aren’t supported.',
+    links: [
+      {
+        label: 'Account Settings',
+        url: 'https://unstoppabledomains.com/account/settings',
+      },
+      {
+        label: 'How to create an MCP API key',
+        url: 'https://support.unstoppabledomains.com/support/solutions/articles/48001280210-connect-your-ai-agent-to-unstoppable-domains',
       },
     ],
     fields: {},

@@ -4,9 +4,12 @@ import started from 'electron-squirrel-startup';
 import { registerIpcHandlers } from './ipc';
 import { forwardCoreEventsToWindows } from './events';
 import { setAppMenu } from './menu';
+import { startAppLog } from './app-log';
 import { initStorage } from './storage';
 import { configureProxyTransport } from '../core/services/proxy-transport';
 import { desktopProxyFetch } from './proxy-transport';
+import { configureConsentIp } from '../core/services/consent-ip';
+import { publicIp } from './public-ip';
 import { startMcpServer, stopMcpServer } from './mcp/server';
 import { hasPairedClients } from '../core/mcp/oauth';
 import { setAppIdentity } from '../core/app-info';
@@ -18,6 +21,10 @@ import {
 } from '../core/services/settings';
 import { isStdioShimMode, runStdioShim } from './mcp/stdio';
 import { startAutoSync, stopAutoSync } from '../core/services/auto-sync';
+import {
+  enableRateFetch,
+  refreshExchangeRates,
+} from '../core/services/exchange-rates';
 import {
   abandonInterruptedBulk,
   cancelBulk,
@@ -173,6 +180,9 @@ const createWindow = (route?: string) => {
 
 /** The desktop app proper: window, IPC, and the embedded MCP server. */
 function runApp(): void {
+  // Before anything can fail: packaged, the console reaches no terminal, so
+  // the log file is what a user has to send support.
+  startAppLog();
   app.on('ready', async () => {
     // Populate the native "About DomBot" panel (the app menu on macOS, and the
     // GTK about dialog on Linux). `website` is honored on Linux only, so the URL
@@ -191,8 +201,10 @@ function runApp(): void {
     // can touch one. Also runs the one-time legacy-credentials migration.
     await initStorage();
     configureProxyTransport(desktopProxyFetch);
-    // Bulk jobs: the desktop drives them in-process, and a job left running
-    // by a crash/quit is closed out (never silently resumed — renew is money).
+    configureConsentIp(publicIp);
+    // Bulk jobs: the desktop drives them in-process, and a registrar job left
+    // running by a crash/quit is closed out (never silently resumed — renew
+    // is money); a market job carries on with the names it hadn't sent.
     setBulkAutoDrive(true);
     abandonInterruptedBulk();
     forwardCoreEventsToWindows();
@@ -225,6 +237,9 @@ function runApp(): void {
     // Keep the cache the MCP tools serve warm without a manual Sync
     // (DOMBOT_SYNC_INTERVAL_MINUTES=0 disables).
     startAutoSync();
+    // The first background sync is a day away; rates are checked now too.
+    enableRateFetch();
+    void refreshExchangeRates();
   });
 
   app.on('will-quit', () => {

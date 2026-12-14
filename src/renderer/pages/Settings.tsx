@@ -10,8 +10,10 @@ import {
 } from '@/components/ui/select';
 import GeneralSettings from './settings/GeneralSettings';
 import RegistrarsSettings from './settings/RegistrarsSettings';
+import MarketsSettings from './settings/MarketsSettings';
 import McpClientsSettings from './settings/McpClientsSettings';
-import DataSettings from './settings/DataSettings';
+import SyncSettings from './settings/SyncSettings';
+import ImportExportSettings from './settings/ImportExportSettings';
 import FoldersSettings from './settings/FoldersSettings';
 import ProxySettings from './settings/ProxySettings';
 import AboutSettings from './settings/AboutSettings';
@@ -22,9 +24,11 @@ import AboutSettings from './settings/AboutSettings';
 const SECTIONS = [
   { value: 'general', label: 'General' },
   { value: 'registrars', label: 'Registrars' },
-  { value: 'proxy', label: 'Proxy' },
-  { value: 'data', label: 'Sync' },
+  { value: 'markets', label: 'Markets' },
+  { value: 'sync', label: 'Sync' },
+  { value: 'import-export', label: 'Import/Export' },
   { value: 'folders', label: 'Folders' },
+  { value: 'proxy', label: 'Proxy' },
   { value: 'mcp', label: 'MCP' },
   { value: 'about', label: 'About' },
 ] as const;
@@ -54,7 +58,7 @@ export default function Settings() {
   return (
     // Bottom padding on the page itself, so every tab ends the same distance
     // above the status bar however long its content runs.
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 pb-8 sm:gap-7 sm:pb-12">
+    <div className="mx-auto flex w-full max-w-[58rem] flex-col gap-4 pb-8 sm:gap-7 sm:pb-12">
       <h1 className="text-2xl font-bold sm:text-[32px]">Settings</h1>
 
       <Tabs
@@ -102,6 +106,9 @@ export default function Settings() {
           <TabsContent value="registrars">
             <RegistrarsSettings />
           </TabsContent>
+          <TabsContent value="markets">
+            <MarketsSettings />
+          </TabsContent>
           <TabsContent value="proxy">
             <ProxySettings />
           </TabsContent>
@@ -111,8 +118,11 @@ export default function Settings() {
           <TabsContent value="mcp">
             <McpClientsSettings />
           </TabsContent>
-          <TabsContent value="data">
-            <DataSettings />
+          <TabsContent value="sync">
+            <SyncSettings />
+          </TabsContent>
+          <TabsContent value="import-export">
+            <ImportExportSettings />
           </TabsContent>
           <TabsContent value="about">
             <AboutSettings />

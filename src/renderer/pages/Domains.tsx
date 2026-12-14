@@ -1,26 +1,45 @@
+import { selectDisplayedDetail } from '../store/portfolio-optimism';
 import { accountNumber, accountTitle } from '../../shared/account-label';
+import { syncProblems } from '../lib/activity';
 import { multiAccountRegistrars } from '../lib/registrar-accounts';
+import {
+  LISTINGS_STATES,
+  marketStatesForView,
+  parseDomainsLink,
+} from '../lib/domains-link';
+import {
+  importedRegistrarName,
+  registrarFilterOptions,
+  registrarFilterValue,
+} from '../lib/registrar-filter';
 import { domainKey } from '../../shared/account-key';
 import { toAscii } from '../../shared/domain-name';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  EyeOff,
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom';
+import {
+  Archive,
   Building2,
+  Calendar1,
+  CalendarCheck,
   CalendarClock,
-  ChevronDown,
+  CalendarPlus2,
+  CircleAlert,
   CircleCheck,
-  ExternalLink,
   Globe,
-  Plug,
+  RotateCw,
   Server,
   ShieldBan,
   ShieldCheck,
-  Upload,
 } from 'lucide-react';
 import type {
   Domain,
   DomainOp,
+  DomainTarget,
   Folder,
   RegistrarName,
   RegistrationLookup,
@@ -28,47 +47,59 @@ import type {
 } from '../../shared/ipc';
 import { LockClosedIcon, LockOpenIcon } from '@heroicons/react/20/solid';
 import { toast } from 'sonner';
-import {
-  HIDDEN_FOLDER_ID,
-  builtInFolderName,
-  isHiddenFolder,
-} from '../../shared/ipc';
 import { DomainEventType } from '../../shared/domain-events';
 import {
+  ARCHIVE_LABELS,
   archiveRows,
   ownershipByDomain,
+  standingOf,
   type ArchiveLabel,
+  type Standing,
 } from '../../shared/ownership';
 import { isOpenAlert, resolvedIds } from '../../shared/sync-diff';
 import { ARCHIVE_LABEL, accountName } from '../lib/domain-history';
 import {
+  domainLifecycle,
+  type LifecycleFlag,
+  type LifecycleTone,
+} from '../lib/domain-lifecycle';
+import {
   ImportedRegistrarIcon,
   RegistrarLogo,
 } from '../components/RegistrarLogo';
+import { DomainLink } from '../components/domains/DomainLink';
 import { NotesButton } from '../components/domains/NotesButton';
+import { RenewalQuoteTrigger } from '../components/domains/RenewalQuoteTrigger';
 import { BulkNotesDialog } from '../components/domains/BulkNotesDialog';
 import {
   DeleteDomainsDialog,
-  DispositionDialog,
-  MarkSoldDialog,
-  RestoreOwnedDialog,
+  BulkSaleDialog,
 } from '../components/actions/OwnershipDialogs';
 import { useAppStore } from '../store/app';
 import { domainsCsvFilename, domainsToCsv } from '../../shared/domain-csv';
 import { importedRows } from '../../shared/imported-domains';
-import { priceMoney } from '../lib/renewals';
+import { SALE_STEP_LABEL, saleSourceLabel } from '../lib/sales';
 import { nameserverGroup } from '../lib/nameservers';
-import { folderColorStyle } from '../lib/folders';
+import {
+  countFolders,
+  folderBucket,
+  folderColorStyle,
+  NO_FOLDER,
+} from '../lib/folders';
 import {
   reportOpResult,
   targetOf,
   useOpUnsupportedReason,
 } from '../lib/domain-ops';
-import { CashIcon } from '../components/icons/CashIcon';
 import { FolderIcon } from '../components/icons/FolderIcon';
 import { FolderOffIcon } from '../components/icons/FolderOffIcon';
+import { autoRenewChoice, type AutoRenewChoice } from '../lib/auto-renew';
 import { FolderMenuItems } from '../components/domains/FolderMenuItems';
 import { OwnershipSwitch } from '../components/domains/OwnershipSwitch';
+import {
+  DomainsCards,
+  type DomainsView,
+} from '../components/domains/DomainsCards';
 import { SyncSplitButton } from '../components/domains/SyncSplitButton';
 import {
   EventTypeBadge,
@@ -77,29 +108,69 @@ import {
 import { FlagToggle } from '../components/domains/FlagToggle';
 import { RowActionsMenu } from '../components/domains/RowActionsMenu';
 import { purchaseColumns } from '../components/domains/purchase-columns';
+import {
+  MarketActionDialog,
+  type MarketAction,
+} from '../components/domains/MarketActionDialog';
+import {
+  RecheckOwnershipDialog,
+  VerificationTxtDialog,
+} from '../components/domains/OwnershipVerificationDialog';
+import { recheckAccounts, txtAccounts } from '../lib/ownership-verification';
+import {
+  isMarketColumnKey,
+  listingColumnKey,
+  marketColumns,
+} from '../components/domains/market-columns';
+import {
+  NO_MARKETS_FILTER,
+  marketsField,
+  toMarketFilter,
+  type MarketsFilterValue,
+} from '../components/domains/MarketsFilter';
+import {
+  isMarketFilterSet,
+  marketState,
+  matchesMarketFilter,
+} from '../../shared/market-filter';
 import { ImportDomainsDialog } from '../components/domains/ImportDomainsDialog';
 import { PurchaseDialog } from '../components/domains/PurchaseDialog';
+import { BulkPurchaseDialog } from '../components/domains/BulkPurchaseDialog';
 import { ListPriceDialog } from '../components/domains/ListPriceDialog';
+import { CapitalizationDialog } from '../components/domains/CapitalizationDialog';
+import { PriceFromListingsDialog } from '../components/domains/PriceFromListingsDialog';
+import { listedPriceFor } from '../../shared/listed-prices';
+import { MarketListingDialog } from '../components/domains/MarketListingDialog';
 import { ImportedDomainDialog } from '../components/domains/ImportedDomainDialog';
 import { SaleDialog } from '../components/domains/SaleDialog';
 import {
   DEFAULT_CURRENCY,
   DEFAULT_NUMBER_FORMAT,
   formatMoney,
+  formatMoneyNumber,
+  type NumberFormatId,
 } from '../../shared/money';
-import { NameserversCell } from '../components/domains/NameserversCell';
+import {
+  NameserversCell,
+  NameserversDialog,
+} from '../components/domains/NameserversCell';
 import { AuthCodeDialog } from '../components/domains/AuthCodeDialog';
 import { RenewDialog } from '../components/domains/RenewDialog';
 import {
   EmailForwardingDialog,
   UrlForwardingDialog,
 } from '../components/domains/ForwardingDialogs';
-import { BulkBar, type OwnershipAction } from '../components/domains/BulkBar';
+import {
+  BulkActionsBar,
+  type OwnershipAction,
+} from '../components/domains/BulkActionsBar';
 import { BulkActionDialog } from '../components/domains/BulkActionDialog';
 import { defaultBulkOp } from '../lib/bulk';
+import { useTableSelection } from '../lib/table-selection';
 import {
-  FUTURE_DATE_PRESETS,
+  EXPIRATION_PRESETS,
   isDateRangeSet,
+  presetRange,
   matchesDateRange,
   NO_DATE_RANGE,
   PAST_DATE_PRESETS,
@@ -108,24 +179,25 @@ import {
   type DateRange,
 } from '../lib/date-range';
 import { usePreferences } from '../lib/preferences';
-import {
-  ColumnPicker,
-  useColumnLayout,
-} from '../components/data-table/ColumnPicker';
+import { useColumnLayout } from '../components/data-table/ColumnPicker';
 import {
   applyColumnLayout,
   type ColumnLayout,
   type LayoutColumn,
 } from '../components/data-table/column-layout';
 import { DataTable, type DataColumn } from '../components/data-table/DataTable';
+import { EmptyState } from '../components/EmptyState';
 import { paginate, sortRows } from '../components/data-table/table-state';
 import { dateRangeField } from '../components/data-table/DateRangeFilter';
-import {
-  RangeInputs,
-  rangeSummary,
-  type FilterOption,
-} from '../components/data-table/Toolbar';
 import { type FilterField } from '../components/data-table/FilterBar';
+import {
+  NO_PRICING_FILTER,
+  isPricingFilterSet,
+  pricingField,
+  toAskingFilter,
+  type PricingFilterValue,
+} from '../components/domains/PricingFilter';
+import { matchesAsking } from '../../shared/list-prices';
 import {
   FilterToolbar,
   listField,
@@ -160,6 +232,8 @@ type RegistrarLabels = Record<string, string>;
 interface Column {
   key: string;
   label: string;
+  /** A hover note on the header, for a label that needs explaining. */
+  tooltip?: string;
   /** Cell renderer. */
   render: (d: Domain, labels: RegistrarLabels) => React.ReactNode;
   /** Value used for sorting; null/empty sorts last regardless of direction. */
@@ -177,28 +251,10 @@ interface Column {
 }
 
 /** Everything after the first dot, e.g. "example.co.uk" → "co.uk". */
-/**
- * Registrar filter value for a name you added that no account reports: one
- * per registrar name (so a known "gandi" and a typed "Gandi.net" meet), and
- * "imported:" alone for names with no registrar (Unknown).
- */
-function importedRegistrarValue(label: string): string {
-  return `imported:${label.trim().toLowerCase()}`;
-}
-
-/** An imported name's registrar as shown: DomBot's name for it, or your text. */
-function importedRegistrarName(d: Domain, labels: RegistrarLabels): string {
-  return d.registrar
-    ? registrarLabel(d.registrar, labels)
-    : (d.importedRegistrarLabel ?? '');
-}
-
 /** Distinct names among rows (a name two accounts hold is one row in a CSV). */
 function nameCount(rows: Domain[]): number {
   return new Set(rows.map((d) => toAscii(d.domainName))).size;
 }
-
-// Asking filter values: names with an asking price, and names without one.
 
 function tldOf(domainName: string): string {
   const dot = domainName.indexOf('.');
@@ -254,8 +310,6 @@ function CellSkeleton({ align }: { align?: 'left' | 'right' | 'center' }) {
 
 /** Sort sentinel for the injected Folder column (folders aren't a Domain field). */
 const FOLDER = 'folder';
-/** Filter value matching domains with no folder assigned (the "None" bucket). */
-const NONE = '__none__';
 
 const RENEWAL = 'renewal';
 
@@ -272,30 +326,42 @@ const SOURCE_LABEL: Record<RenewalPricing['source'], string> = {
 function RenewalCell({
   info,
   loading,
+  preferred,
+  numberFormat,
+  quoteTarget,
 }: {
   info: RenewalPricing | undefined;
   loading: boolean;
+  preferred: string;
+  numberFormat: NumberFormatId;
+  quoteTarget?: DomainTarget;
 }) {
   if (info === undefined && loading) return <CellSkeleton align="right" />;
   if (!info || info.renewal == null) {
     return <span className="text-muted-foreground/50">—</span>;
   }
-  return (
-    <span
-      className="font-medium tabular-nums"
-      title={`Renewal source: ${SOURCE_LABEL[info.source]}`}
-    >
-      {priceMoney(info.renewal, info.currency)}
+  const amount = formatMoneyNumber(
+    info.renewal,
+    info.currency,
+    preferred,
+    numberFormat,
+  );
+  const title = `Renewal source: ${SOURCE_LABEL[info.source]}`;
+  return info.canCheckQuote && quoteTarget ? (
+    <RenewalQuoteTrigger
+      key={domainKey(quoteTarget)}
+      target={quoteTarget}
+      estimate={amount}
+      title={title}
+      numberFormat={numberFormat}
+    />
+  ) : (
+    <span className="font-medium tabular-nums" title={title}>
+      {amount}
     </span>
   );
 }
 
-/**
- * The Folder cell: a small colored folder icon plus the folder name when the
- * domain is in a folder, a muted "Hidden" for the built-in Hidden folder, or a
- * muted dash when unassigned. Display only — assigning is done from
- * the row menu.
- */
 /**
  * The Folder column cell — the row's only click target. A full-height, padded
  * button (faded folder icon when unassigned, the colored folder chip otherwise)
@@ -311,10 +377,7 @@ function FolderCell({
   folderId: string | undefined;
   onAssign: (folderId: string | null) => void;
 }) {
-  const builtIn = builtInFolderName(folderId);
-  const BuiltInIcon = EyeOff;
-  const current =
-    folderId && !builtIn ? folders.find((f) => f.id === folderId) : undefined;
+  const current = folderId ? folders.find((f) => f.id === folderId) : undefined;
 
   return (
     <DropdownMenu>
@@ -322,20 +385,12 @@ function FolderCell({
         <button
           type="button"
           title="Assign folder"
+          data-cell-action
           // Vertical padding matches the table cells' so this full-cell button
           // never sets the row height.
           className="group flex w-full cursor-pointer items-center gap-1.5 px-3 py-3 text-left text-sm text-muted-foreground/40 transition-colors hover:text-foreground compact:px-2 compact:py-[9px] compact:text-xs"
         >
-          {builtIn ? (
-            <span className="inline-flex h-4 items-center gap-2 leading-none text-muted-foreground">
-              <BuiltInIcon className="size-4 shrink-0" />
-              {builtIn}
-              <ChevronDown
-                className="ml-auto size-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
-                aria-hidden
-              />
-            </span>
-          ) : current ? (
+          {current ? (
             <span className="inline-flex h-4 max-w-full items-center gap-2 leading-none text-foreground">
               <FolderIcon
                 className={cn(
@@ -344,10 +399,6 @@ function FolderCell({
                 )}
               />
               <span className="truncate">{current.name}</span>
-              <ChevronDown
-                className="ml-auto size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
-                aria-hidden
-              />
             </span>
           ) : (
             // Fixed h-4 wrapper (the icon's own height) so every state is the
@@ -368,26 +419,33 @@ function FolderCell({
 }
 
 /**
- * In Archive the Folder column shows why the name is there instead: its latest
- * ownership event, as the same badge Activity shows (Sold, Dropped,
- * Archived, or Removed: sync saw it go; label it from the row menu).
+ * In Archive the Folder column shows why the name is there instead, as the
+ * badges Activity shows (docs/owned-and-archive.md): Sold, Deleted (the
+ * lookup says nobody holds it), Expired (it left after expiry), or Removed
+ * (it left early with no sale recorded; review it on Activity).
  */
 function ArchiveStatusCell({ label }: { label: ArchiveLabel | null }) {
   if (!label) return null;
   return (
-    <span className="flex items-center px-3 py-3 compact:px-2 compact:py-[9px]">
-      <EventTypeBadge
-        type={label}
-        title={label === 'removed' ? 'Removed from registrar' : undefined}
-      />
+    // No vertical padding (the cell has none either): the badge is taller
+    // than a line of text, and centered it doesn't make the row taller.
+    <span className="flex items-center px-3 compact:px-2">
+      <EventTypeBadge type={label} title={ARCHIVE_TITLE[label]} />
     </span>
   );
 }
 
+const ARCHIVE_TITLE: Record<ArchiveLabel, string> = {
+  sold: 'You recorded a sale',
+  deleted: 'Not registered: the registration lookup found no holder',
+  expired: 'Left your accounts after its expiry date',
+  dropped: 'Left your accounts before expiry, and you marked it dropped',
+  removed: 'Left your accounts before expiry, with no sale recorded',
+};
+
 /**
  * The folder-assignment menu, opened directly from the Folder cell. A flat list
- * of the user's folders followed by "None" (clear) and "Archive" (the built-in
- * folder that drops the domain from the table).
+ * of the user's folders followed by "None" (clear).
  */
 function FolderMenuContent({
   folders,
@@ -412,59 +470,90 @@ function FolderMenuContent({
   );
 }
 
-type LifecycleTone = 'redemption' | 'expired' | 'grace' | 'hold';
+/** Expired by the date alone, when the registrar's status doesn't say. */
+const EXPIRED: LifecycleFlag = { label: 'Expired', tone: 'expired' };
 
 /**
- * A solid pill per lifecycle state. The post-expiry states walk the cool side
- * of the wheel with severity — grace (still renewable at the normal price) is
- * pink, expired fuchsia, redemption (renewable at a fee) purple — matching the
- * expired-date text (see expiryColor) and staying clear of the countdown's warm
- * yellow → orange → red ramp. Hold (DNS switched off by a registrar/registry
- * lock) is a different, site-down problem and takes a deep red.
+ * A solid pill per lifecycle state. Expired is red, the past-expiry date's
+ * colour (see expiryColor), whether the registrar says so or only the date
+ * has passed. Grace (still renewable at the normal price) is fuchsia and
+ * redemption (renewable at a fee) purple, so the two read apart from it.
+ * Deleted uses that same purple: the name can still be restored. Hold (DNS
+ * switched off by a registrar/registry lock) is a different, site-down
+ * problem and takes a deep red.
  */
 const LIFECYCLE_TONE: Record<LifecycleTone, string> = {
   redemption: 'bg-purple-950 text-purple-100',
-  expired: 'bg-fuchsia-700 text-white',
-  grace: 'bg-pink-500 text-white',
+  deleted: 'bg-purple-950 text-purple-100',
+  expired: 'bg-red-600 text-white dark:bg-red-700',
+  grace: 'bg-fuchsia-600 text-white dark:bg-fuchsia-500',
   hold: 'bg-red-800 text-white',
 };
 
-/**
- * Detects a lifecycle problem from the normalized `status` string. There's no
- * dedicated flag across registrars, so we match the substrings each surfaces:
- * Gandi emits raw EPP codes, GoDaddy/Cloudflare/Spaceship lifecycle enums, and
- * Namecheap/Namesilo an "expired" once detail is fetched. Returns a short label
- * + tone, or null for healthy domains.
- */
-function domainLifecycle(
-  status: string,
-): { label: string; tone: LifecycleTone } | null {
-  const s = status.toLowerCase();
-  if (/redemption|pending_?delete|recoverable|restorable/.test(s)) {
-    return { label: 'Redemption', tone: 'redemption' };
-  }
-  if (/expired/.test(s)) return { label: 'Expired', tone: 'expired' };
-  if (/grace|autorenewperiod|renewperiod/.test(s)) {
-    return { label: 'Grace', tone: 'grace' };
-  }
-  if (/hold/.test(s)) return { label: 'Hold', tone: 'hold' };
-  return null;
+/** Hold and Deleted sit beside the name. The others sit in the Expires column. */
+function besideName(tone: LifecycleTone): boolean {
+  return tone === 'hold' || tone === 'deleted';
 }
 
-/** A distinctly-colored pill per lifecycle state; nothing when healthy. */
-function LifecycleBadge({ status }: { status: string }) {
-  const flag = domainLifecycle(status);
-  if (!flag) return null;
+/** A distinctly-colored pill per lifecycle state; nothing when healthy.
+ *  `hold` picks the slot (see besideName). Only Deleted has hover text. A
+ *  click on the pill, like anywhere in the Domain cell, opens the row menu. */
+function LifecycleBadge({
+  status,
+  hold,
+  flag: given,
+}: {
+  status: string;
+  hold: boolean;
+  /** A state worked out elsewhere (Expired by the date), in place of the status's. */
+  flag?: LifecycleFlag;
+}) {
+  const flag = given ?? domainLifecycle(status);
+  if (!flag || besideName(flag.tone) !== hold) return null;
   return (
     <Badge
       className={cn(
-        'border-transparent px-1.5 py-0 text-[11px] compact:px-1 compact:text-[10px]',
+        // font-sans: the Expires cell around it is monospace.
+        'border-transparent px-1.5 py-0 font-sans text-[11px] compact:px-1 compact:text-[10px]',
         LIFECYCLE_TONE[flag.tone],
       )}
-      title={`Registry status: ${status}`}
+      title={flag.title}
     >
       {flag.label}
     </Badge>
+  );
+}
+
+/**
+ * Sold, beside the lifecycle pills: a sale is recorded, or under way at a
+ * market, and the buyer hasn't taken the name yet, so it doubles as a
+ * reminder to finish the transfer; a market's sale says where it's at on
+ * hover. (Expiring is worked out too, docs/owned-and-archive.md, but isn't
+ * shown on the row: the Expires column's colour and the Auto-renew filter
+ * cover it.)
+ */
+function SoldBadge({
+  standing,
+  underWay,
+}: {
+  standing: Standing;
+  /** "Afternic: Waiting on the transfer", for a sale under way. */
+  underWay?: string;
+}) {
+  if (standing.archived) return null;
+  const pill =
+    'border-transparent px-1.5 py-0 text-[11px] compact:px-1 compact:text-[10px]';
+  return (
+    <>
+      {standing.salePending && (
+        <Badge
+          className={cn(pill, 'bg-emerald-600 text-white dark:bg-emerald-700')}
+          title={underWay}
+        >
+          Sold
+        </Badge>
+      )}
+    </>
   );
 }
 
@@ -481,7 +570,7 @@ function AutoRenewSwitch({ domain }: { domain: Domain }) {
   const applyDomainOp = useAppStore((s) => s.applyDomainOp);
   const key = domainKey(domain);
   const pending = useAppStore((s) => s.mutating[key] ?? false);
-  const reason = useOpUnsupportedReason(domain.registrar, {
+  const reason = useOpUnsupportedReason(domain, {
     kind: 'autoRenew',
     enabled: !domain.autoRenew,
   });
@@ -500,13 +589,15 @@ function AutoRenewSwitch({ domain }: { domain: Domain }) {
       onCheckedChange={onToggle}
       disabled={pending || reason !== null}
       aria-label="auto-renew"
+      data-cell-action
       title={
         reason ??
         `Auto-renew ${domain.autoRenew ? 'on' : 'off'} — click to toggle`
       }
       // Unsupported ones look the same as the rest (no fade) — the not-allowed
-      // cursor and tooltip carry that.
-      className="data-[state=unchecked]:bg-flag-off disabled:opacity-100 dark:data-[state=unchecked]:bg-flag-off"
+      // cursor and tooltip carry that. The top margin centers it in a normal
+      // row (a transform would keep its click overlay to the switch).
+      className="mt-0.5 data-[state=unchecked]:bg-flag-off disabled:opacity-100 compact:mt-0 dark:data-[state=unchecked]:bg-flag-off"
     />
   );
 }
@@ -530,18 +621,21 @@ function ShieldCheckFilled(props: React.ComponentProps<typeof ShieldCheck>) {
 }
 
 /**
- * Each tab's columns in their default order, and which start off until the
- * Columns picker turns them on. Domain is locked first. Archive can show the
+ * Each view's columns in their default order, and which start off until the
+ * Columns picker turns them on. Domain is locked first. Owned has one Listed
+ * column for the markets; Listings has a column per market and the interest
+ * counts, and leaves the registration settings out. Archive can show the
  * registration columns too: names still in an account stay editable, and
  * departed names show a dash.
  */
-const VIEW_COLUMNS: Record<'active' | 'archive', ColumnLayout> = {
-  active: {
+const VIEW_COLUMNS: Record<DomainsView, ColumnLayout> = {
+  owned: {
     order: [
       'domainName',
       FOLDER,
       'binPrice',
       'minOffer',
+      'listed',
       'registrar',
       'createdDate',
       'purchaseDate',
@@ -554,6 +648,31 @@ const VIEW_COLUMNS: Record<'active' | 'archive', ColumnLayout> = {
       'nameservers',
     ],
     hidden: ['purchaseDate', 'purchaseAmount'],
+  },
+  listings: {
+    order: [
+      'domainName',
+      FOLDER,
+      'binPrice',
+      'minOffer',
+      'fastTransfer',
+      'listing',
+      'views',
+      'leads',
+      'searches',
+      'nameservers',
+      'registrar',
+      'expirationDate',
+      'purchaseDate',
+      'purchaseAmount',
+    ],
+    hidden: [
+      'fastTransfer',
+      'registrar',
+      'expirationDate',
+      'purchaseDate',
+      'purchaseAmount',
+    ],
   },
   archive: {
     order: [
@@ -568,6 +687,7 @@ const VIEW_COLUMNS: Record<'active' | 'archive', ColumnLayout> = {
       'expirationDate',
       'binPrice',
       'minOffer',
+      'listing',
       RENEWAL,
       'autoRenew',
       'privacy',
@@ -578,6 +698,7 @@ const VIEW_COLUMNS: Record<'active' | 'archive', ColumnLayout> = {
       'createdDate',
       'binPrice',
       'minOffer',
+      'listing',
       RENEWAL,
       'autoRenew',
       'privacy',
@@ -587,8 +708,38 @@ const VIEW_COLUMNS: Record<'active' | 'archive', ColumnLayout> = {
   },
 };
 
-const LAYOUT_COLUMNS: Record<'active' | 'archive', LayoutColumn[]> = {
-  active: layoutColumns(VIEW_COLUMNS.active),
+/**
+ * Each view's default filter chips, in order, and which of them show only
+ * while there's room (toolbarLayout): those go, the last first, before the
+ * view switch takes a line of its own. TLD is in the Filters menu only.
+ */
+const VIEW_FILTERS: Record<
+  DomainsView,
+  { presets: string[]; ifRoom: string[] }
+> = {
+  owned: {
+    presets: ['registrar', 'folder', 'price', 'expirationDate'],
+    ifRoom: ['price', 'expirationDate'],
+  },
+  listings: {
+    presets: ['folder', 'price', 'markets'],
+    ifRoom: ['folder'],
+  },
+  archive: {
+    presets: ['registrar', 'status', 'expirationDate'],
+    ifRoom: ['expirationDate'],
+  },
+};
+
+const VIEW_TITLE: Record<DomainsView, string> = {
+  owned: 'Owned',
+  listings: 'Listings',
+  archive: 'Archive',
+};
+
+const LAYOUT_COLUMNS: Record<DomainsView, LayoutColumn[]> = {
+  owned: layoutColumns(VIEW_COLUMNS.owned),
+  listings: layoutColumns(VIEW_COLUMNS.listings),
   archive: layoutColumns(VIEW_COLUMNS.archive),
 };
 
@@ -606,32 +757,12 @@ const COLUMNS: Column[] = [
     label: 'Domain',
     render: (d) => (
       <span className="inline-flex items-center gap-2">
-        {/* Opens the site in a new tab/window (Electron hands target=_blank to
-            the OS browser). noreferrer keeps the Referer header off the request.
-            The external-link glyph only shows on hover but always takes its
-            space, so nothing shifts when it appears. */}
-        <a
-          href={`https://${d.domainName}/`}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={`Open https://${d.domainName} in a new window`}
-          className="group/domain inline-flex items-center font-mono hover:text-brand-600 compact:text-[13px] dark:hover:text-brand"
-        >
-          {/* One step up from the reduced mobile body size — the domain is
-              the row's primary field. Desktop inherits the table's text-sm. */}
-          {d.domainName}
-          <ExternalLink
-            // Always green (not currentColor) so it never flashes grey mid-fade.
-            className="ml-1.5 size-3 shrink-0 text-brand-600 opacity-0 transition-opacity group-hover/domain:opacity-100 dark:text-brand dark:group-hover/domain:opacity-50"
-            aria-hidden
-          />
-        </a>
-        <LifecycleBadge status={d.status} />
+        <DomainLink name={d.domainName} />
+        <LifecycleBadge status={d.status} hold />
         {d.source === 'imported' && (
           <Badge
             variant="outline"
             className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
-            title="Added by you. No connected account reports this name."
           >
             Imported
           </Badge>
@@ -663,23 +794,44 @@ const COLUMNS: Column[] = [
   },
   {
     key: 'expirationDate',
-    label: 'Expires',
+    label: 'Expiration',
     render: (d) => {
       const days = daysUntil(d.expirationDate);
       const color = expiryColor(days);
+      // Past expiry, the registrar's Expired / Grace / Redemption takes the
+      // countdown's place: the colour already says how long ago.
+      // Past the date with no registrar state, it's Expired too. Deleted
+      // stays beside the name, so the countdown here is left alone.
+      const lifecycle = domainLifecycle(d.status);
+      const state =
+        lifecycle && !besideName(lifecycle.tone)
+          ? lifecycle
+          : days !== null && days < 0
+            ? EXPIRED
+            : null;
       return (
         <span
           className={cn(
-            'inline-flex items-baseline gap-2.5 font-mono tabular-nums',
+            'inline-flex items-center gap-2.5 font-mono tabular-nums',
             color,
           )}
-          title={dueLabel(days)}
+          title={
+            state && state !== EXPIRED
+              ? `${dueLabel(days)} · ${state.label}`
+              : dueLabel(days)
+          }
         >
           <span>{fmtDate(d.expirationDate)}</span>
-          {days !== null && (
-            <span className="text-xs opacity-60 compact:text-[11px]">
-              {relativeDays(days)}
-            </span>
+          {state ? (
+            <LifecycleBadge status={d.status} hold={false} flag={state} />
+          ) : (
+            // A countdown ahead of expiry; past it the colour says enough.
+            days !== null &&
+            days >= 0 && (
+              <span className="text-xs opacity-60 compact:text-[11px]">
+                {relativeDays(days)}
+              </span>
+            )
           )}
         </span>
       );
@@ -747,80 +899,193 @@ function dueLabel(days: number | null): string {
   return `Expires in ${days} day${days === 1 ? '' : 's'}`;
 }
 
-/** Compact relative form shown next to the date, e.g. "30d", "today", "5d ago". */
+/** Compact countdown shown next to an upcoming date, e.g. "30d", "today". */
 function relativeDays(days: number): string {
-  if (days < 0) return `${-days}d ago`;
-  if (days === 0) return 'today';
-  return `${days}d`;
+  return days === 0 ? 'today' : `${days}d`;
 }
 
 /**
- * Expiry text color. Upcoming expiries climb a warm ramp as they near — yellow
- * (≤60, a heads-up) → orange (≤30) → red (≤14). Past expiries switch to the
- * cool side so they can't be mistaken for a countdown: pink while the domain
- * is likely still recoverable (most registrars' grace + redemption windows
- * fall inside ~45 days), then a deep purple once it's probably gone. Muted
- * when there's no date.
+ * Expiry text color: yellow (≤60 days, a heads-up), orange (0–30, today
+ * included), then red once it's past; the Expired, Grace and Redemption
+ * pills say what's left. Muted when there's no date.
  */
 function expiryColor(days: number | null): string {
   if (days === null) return 'text-muted-foreground';
-  if (days < -RECOVERABLE_DAYS) return 'text-purple-900 dark:text-purple-500';
-  if (days <= 0) return 'text-pink-600 dark:text-pink-400';
-  if (days <= 14) return 'text-red-700 dark:text-red-500';
+  if (days < 0) return 'text-red-700 dark:text-red-500';
   if (days <= 30) return 'text-orange-500 dark:text-orange-375';
-  if (days <= 60) return 'text-yellow-600 dark:text-yellow-400';
+  if (days <= 60) return 'text-flag-off dark:text-yellow-400';
   return 'text-foreground';
 }
 
-/** Days past expiry within which a domain is usually still renewable. */
-const RECOVERABLE_DAYS = 45;
+/** A colour dot, the size of the Status filter's. */
+function Dot({ className }: { className: string }) {
+  return (
+    <span
+      className={cn('m-1 size-2 shrink-0 rounded-full', className)}
+      aria-hidden
+    />
+  );
+}
+
+/**
+ * The Expiration filter's shortcuts in the column's colours: the pills' for
+ * Expired, Grace and Redemption, the dates' for the windows ahead (Next 60
+ * reaches into yellow; Next 90 past it, so it has none).
+ */
+const EXPIRATION_DOTS: Partial<Record<DatePresetId, React.ReactNode>> = {
+  expired: <Dot className="bg-red-600 dark:bg-red-700" />,
+  grace: <Dot className="bg-fuchsia-600 dark:bg-fuchsia-500" />,
+  redemption: <Dot className="bg-purple-800 dark:bg-purple-700" />,
+  next30: <Dot className="bg-orange-500" />,
+  next60: <Dot className="bg-yellow-500" />,
+  next90: <Dot className="bg-muted-foreground/40" />,
+};
+
+/**
+ * The Expiration filter: the date range, or for the Grace and Redemption
+ * shortcuts the registrar's status (date-range.ts, EXPIRATION_PRESETS).
+ */
+function matchesExpiration(d: Domain, range: DateRange): boolean {
+  if (range.preset === 'grace' || range.preset === 'redemption')
+    return domainLifecycle(d.status)?.tone === range.preset;
+  return matchesDateRange(utcDay(d.expirationDate), range);
+}
+
+/** A name an account still holds: what registrar actions run on. */
+const isHeld = (d: Domain) => !d.departed && d.source !== 'imported';
 
 // ── Page ────────────────────────────────────────────────────────────────────
 
 export default function Domains() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  // Owned is what you hold; Archive is what you no longer own (Sold, Dropped,
-  // Archived, or Removed from registrar), read from the domain event log.
+  // Owned and Listings are what you hold, Listings with its market columns;
+  // Archive is what you no longer have (Sold, Deleted, Expired, or Removed),
+  // worked out in shared/ownership.ts.
   const archiveView = params.get('view') === 'archive';
   const {
     portfolio,
     portfolioErrors,
-    portfolioRegistrars,
     portfolioRegistrarLabels,
     portfolioError,
     portfolioLoadedAt,
     refreshTick,
     registrars,
     loadRegistrars,
-    enriched,
     enriching,
     enrichVisible,
     loadAllDetail,
     pricing,
+    exchangeRates,
     folders,
     folderAssignments,
     assignFolder,
-    selected,
-    toggleSelected,
-    setSelectedMany,
-    clearSelection,
     bulk,
     purchases,
     listPrices,
+    marketAccounts,
+    marketListings,
+    refreshMarketListings,
+    marketCatalog,
+    marketTraffic,
+    marketSales,
     importedDomains,
     settings,
     domainEvents,
     registrationLookups,
     loadRegistrationLookups,
-    restoreOwned,
   } = useAppStore();
+  const enriched = useAppStore(selectDisplayedDetail);
+
+  // Market columns, the Listings view and the Markets filter only appear once
+  // a market account is connected.
+  const marketsOn = (marketAccounts?.length ?? 0) > 0;
+  const listingsView = marketsOn && params.get('view') === 'listings';
+  const view: DomainsView = archiveView
+    ? 'archive'
+    : listingsView
+      ? 'listings'
+      : 'owned';
+  const ownedView = view === 'owned';
+  // The row and bulk menus name the market when there's only one kind.
+  const marketIds = [...new Set((marketAccounts ?? []).map((a) => a.market))];
+  // A listing column per connected market, in the catalog's order.
+  const listingMarkets = useMemo(() => {
+    const connected = new Set((marketAccounts ?? []).map((a) => a.market));
+    return marketCatalog.map((m) => m.id).filter((id) => connected.has(id));
+  }, [marketCatalog, marketAccounts]);
+  const marketId = marketIds.length === 1 ? marketIds[0] : null;
+  // Market accounts whose last sync failed, for the line under Sync.
+  const marketSyncProblems = useMemo(
+    () => syncProblems(null, marketAccounts, marketCatalog),
+    [marketAccounts, marketCatalog],
+  );
+  const marketLabel =
+    (marketId && marketCatalog.find((m) => m.id === marketId)?.name) ||
+    'Markets';
+  // Why a market action can't apply to these names; null when it can (for
+  // a selection: when it applies to at least one of them).
+  const marketReasonsFor = (domains: Domain[]) => {
+    const keys = domains.map((d) => toAscii(d.domainName));
+    const priced = keys.some(
+      (k) => listPrices[k]?.amount || listPrices[k]?.minOffer,
+    );
+    const listed = keys.some((k) => (marketListings[k]?.length ?? 0) > 0);
+    const one = keys.length === 1;
+    const where = marketId ? marketLabel : 'any market';
+    const notListed = one
+      ? `Not listed on ${where}`
+      : `None of these are listed on ${where}`;
+    const held = domains.some((d) => !d.departed && d.source !== 'imported');
+    // Ownership verification offers only accounts with an ID saved (TXT),
+    // and markets that can be asked to check (Recheck).
+    const withId = txtAccounts(marketAccounts ?? []).length > 0;
+    const recheckable = new Set(
+      recheckAccounts(marketAccounts ?? [], marketCatalog).map((a) => a.id),
+    );
+    const listedForRecheck = keys.some((k) =>
+      marketListings[k]?.some((l) => recheckable.has(l.accountId)),
+    );
+    return {
+      list: priced
+        ? null
+        : one
+          ? 'Set an asking price with Pricing first'
+          : 'None of these have an asking price; set one with Pricing first',
+      delist: listed ? null : notListed,
+      importPrice: keys.some((k) =>
+        listedPriceFor(marketListings[k], 'highest'),
+      )
+        ? null
+        : one
+          ? `No price listed on ${where}`
+          : `None of these have a price listed on ${where}`,
+      verificationTxt: !withId
+        ? 'Save an Ownership Verification ID in Settings → Markets first'
+        : held
+          ? null
+          : one
+            ? 'No registrar account holds it'
+            : 'No registrar account holds any of these',
+      recheckOwnership: listedForRecheck
+        ? null
+        : recheckable.size === 0
+          ? 'None of your markets can be asked to recheck'
+          : one
+            ? 'Not listed on a market that can recheck'
+            : 'None of these are listed on a market that can recheck',
+    };
+  };
+  const [marketAction, setMarketAction] = useState<{
+    action: MarketAction;
+    domains: Domain[];
+  } | null>(null);
 
   // Ownership per name, and each name's open "removed from registrar" alert (a
   // label chosen from the row closes it).
   const ownership = useMemo(
-    () => ownershipByDomain(domainEvents),
-    [domainEvents],
+    () => ownershipByDomain(domainEvents, marketSales),
+    [domainEvents, marketSales],
   );
   const openRemoval = useMemo(() => {
     const resolved = resolvedIds(domainEvents);
@@ -831,11 +1096,6 @@ export default function Domains() {
     }
     return out;
   }, [domainEvents]);
-  const archiveLabelOf = useCallback(
-    (d: Domain): ArchiveLabel | null =>
-      ownership.get(toAscii(d.domainName))?.label ?? null,
-    [ownership],
-  );
 
   const multipleAccounts = useMemo(
     () => multiAccountRegistrars(registrars, portfolio),
@@ -845,10 +1105,18 @@ export default function Domains() {
   const [importing, setImporting] = useState(false);
   // Asking price for one name (its cell or row menu) or the selection.
   const [listPriceFor, setListPriceFor] = useState<Domain[] | null>(null);
+  const [capitalizationFor, setCapitalizationFor] = useState<string | null>(
+    null,
+  );
+  // One name's listing on one market (its cell in that market's column).
+  const [listingFor, setListingFor] = useState<{
+    domain: Domain;
+    market: string;
+  } | null>(null);
   // Edit details for an imported name.
   const [detailsFor, setDetailsFor] = useState<Domain | null>(null);
   const [saleFor, setSaleFor] = useState<Domain | null>(null);
-  // Mark as Sold for one name: the sale dialog, which takes the price.
+  // Record sale for one name: the sale dialog, which takes the price.
   const [markSoldFor, setMarkSoldFor] = useState<Domain | null>(null);
   // The ownership dialogs, for one name (row menu) or the selection.
   const [ownershipDialog, setOwnershipDialog] = useState<{
@@ -927,14 +1195,36 @@ export default function Domains() {
       numberFormat: settings?.numberFormat ?? DEFAULT_NUMBER_FORMAT,
       onEditPurchase: setPurchaseFor,
       onEditSale: setSaleFor,
-      isSold: (d) => ownership.get(toAscii(d.domainName))?.label === 'sold',
+      isSold: (d) => !!ownership.get(toAscii(d.domainName))?.sale,
       listPrices,
       onEditListPrice: (d) => setListPriceFor([d]),
     })) {
       byKey.set(extra.key, extra);
     }
+    for (const extra of marketColumns({
+      listings: marketListings,
+      markets: marketCatalog,
+      listPrices,
+      traffic: marketTraffic.domains,
+      listingMarkets,
+      onEditListing: (domain, market) => setListingFor({ domain, market }),
+      preferredCurrency: settings?.preferredCurrency ?? DEFAULT_CURRENCY,
+      numberFormat: settings?.numberFormat ?? DEFAULT_NUMBER_FORMAT,
+    })) {
+      byKey.set(extra.key, extra);
+    }
     return byKey;
-  }, [multipleAccounts, purchases, listPrices, settings, ownership]);
+  }, [
+    multipleAccounts,
+    purchases,
+    listPrices,
+    settings,
+    ownership,
+    marketListings,
+    marketCatalog,
+    marketTraffic,
+    listingMarkets,
+  ]);
 
   // Pricing is computed locally in main and arrives with the portfolio; the only
   // gap is the brief moment after a live Sync resets it before it's re-read.
@@ -985,14 +1275,22 @@ export default function Domains() {
   );
 
   // Archive asks RDAP for names that have left, so created and expires stay
-  // current and a free name can be shown as unregistered.
-  const departedKey = archiveView
-    ? listed
-        .filter((d) => d.departed)
-        .map((d) => d.domainName.toLowerCase())
-        .sort()
-        .join('\n')
-    : '';
+  // current and a free name can be shown as unregistered. Imported names past
+  // expiry are asked about in either view: a definite "not registered" moves
+  // one to Archive as Deleted before its 90 days are up.
+  // "Now" for the derived states: when the page opened.
+  const [now] = useState(() => Date.now());
+  const departedKey = listed
+    .filter((d) =>
+      d.departed
+        ? archiveView
+        : d.source === 'imported' &&
+          !!d.expirationDate &&
+          d.expirationDate.getTime() < now,
+    )
+    .map((d) => d.domainName.toLowerCase())
+    .sort()
+    .join('\n');
   useEffect(() => {
     if (!departedKey) return;
     void loadRegistrationLookups(departedKey.split('\n'));
@@ -1028,9 +1326,57 @@ export default function Domains() {
     });
   }, [listed, archiveView, registrationLookups]);
 
+  // Each shown row's standing (shared/ownership.ts): Owned with its derived
+  // states, or Archive and why.
+  const standings = useMemo(() => {
+    const out = new Map<Domain, Standing>();
+    for (const d of shown) {
+      const key = toAscii(d.domainName);
+      out.set(
+        d,
+        standingOf(
+          d,
+          ownership.get(key),
+          registrationLookups[key]?.registered,
+          now,
+        ),
+      );
+    }
+    return out;
+  }, [shown, ownership, registrationLookups, now]);
+  const standingOfRow = useCallback(
+    (d: Domain): Standing => {
+      const known = standings.get(d);
+      if (known) return known;
+      const key = toAscii(d.domainName);
+      return standingOf(
+        d,
+        ownership.get(key),
+        registrationLookups[key]?.registered,
+        now,
+      );
+    },
+    [standings, ownership, registrationLookups, now],
+  );
+  const archiveLabelOf = useCallback(
+    (d: Domain): ArchiveLabel | null => standingOfRow(d).label,
+    [standingOfRow],
+  );
+  // Where a sale under way at a market is at, for the Sold badge's hover.
+  const saleUnderWay = (d: Domain): string | undefined => {
+    const sale = ownership.get(toAscii(d.domainName))?.marketSale;
+    if (!sale) return undefined;
+    const market = saleSourceLabel(sale.market, marketCatalog);
+    return `${market}: ${sale.action ? SALE_STEP_LABEL[sale.action] : 'in progress'}`;
+  };
+
   // Starts from ?q= so another page (Activity's Show in Domains) can open it
-  // on one name.
+  // on one name, and follows it when a link changes it here (the bell).
   const [search, setSearch] = useState(() => params.get('q') ?? '');
+  const qParam = params.get('q');
+  useEffect(() => {
+    if (qParam !== null) setSearch(qParam);
+  }, [qParam]);
   // Multi-select filters; an empty array means "no filter" (show all).
   const [tld, setTld] = useState<string[]>([]);
   // One "Registrar" filter, but its options are individual accounts (keyed by
@@ -1043,15 +1389,38 @@ export default function Domains() {
     return account ? [account] : [];
   });
   const [ns, setNs] = useState<string[]>([]);
-  const [folder, setFolder] = useState<string[]>([]);
-  // Owned only: names with or without an asking price.
-  // BIN price range ("" is unbounded). A name without a price counts as $0,
-  // so a max of 0 finds the unpriced ones.
-  const [priceMin, setPriceMin] = useState('');
-  const [priceMax, setPriceMax] = useState('');
-  const pricingFilter = priceMin !== '' || priceMax !== '';
+  // The Markets and Pricing filters start from a domainsLink (the summary
+  // cards, the Sales overview).
+  const linked = useMemo(() => parseDomainsLink(params), [params]);
+  const [marketsFilter, setMarketsFilter] = useState<MarketsFilterValue>(
+    () => ({
+      ...NO_MARKETS_FILTER,
+      markets: linked.markets ?? [],
+      // Listings opens on its listed names unless the link picks a Status.
+      states: linked.states?.length
+        ? linked.states
+        : linked.view === 'listings'
+          ? [...LISTINGS_STATES]
+          : [],
+      comparisons: linked.comparisons ?? [],
+    }),
+  );
+  // Starts from ?folder= so a folder's count in Settings opens on it.
+  const [folder, setFolder] = useState<string[]>(() => {
+    const id = params.get('folder');
+    return id ? [id] : [];
+  });
+  // Archive only: Sold, Deleted, Expired, Removed.
+  const [status, setStatus] = useState<string[]>([]);
+  // Owned only: auto-renew on or off (how you see what you're letting go).
+  const [autoRenewFilter, setAutoRenewFilter] = useState<string[]>([]);
+  // Owned only: what each name's asking price holds, and BIN price and
+  // minimum offer ranges.
+  const [pricingFilter, setPricingFilter] = useState<PricingFilterValue>(
+    () => ({ ...NO_PRICING_FILTER, kinds: linked.asking ?? [] }),
+  );
   // Date filters (see lib/date-range). Expiration and Purchased apply on
-  // both tabs, Created on Active only, Sold on Archive only.
+  // both tabs, Created on Owned only, Sold on Archive only.
   const [created, setCreated] = useState<DateRange>(NO_DATE_RANGE);
   const [expires, setExpires] = useState<DateRange>(NO_DATE_RANGE);
   const [purchased, setPurchased] = useState<DateRange>(NO_DATE_RANGE);
@@ -1079,6 +1448,7 @@ export default function Domains() {
   // Per-row action dialogs (opened from the row's "⋯" menu).
   const [authCodeFor, setAuthCodeFor] = useState<Domain | null>(null);
   const [renewFor, setRenewFor] = useState<Domain | null>(null);
+  const [nameserversFor, setNameserversFor] = useState<Domain | null>(null);
   const [urlForwardingFor, setUrlForwardingFor] = useState<Domain | null>(null);
   const [emailForwardingFor, setEmailForwardingFor] = useState<Domain | null>(
     null,
@@ -1089,11 +1459,25 @@ export default function Domains() {
   const [bulkNotesFor, setBulkNotesFor] = useState<Domain[] | null>(null);
   // Re-fetch one row's full record from its registrar (bypassing the detail
   // cache) — the row's detail cells show skeletons while it's in flight.
-  const refreshDomain = (d: Domain) => {
-    void enrichVisible([d], true).then(() =>
-      toast.success(`Refreshed ${d.domainName}`),
-    );
-  };
+  // Refresh re-reads the registrar's detail of names an account holds and,
+  // with a market account, every name's listings (an imported name can be
+  // listed too). A market that couldn't be read says so in the toast.
+  async function refreshNames(ds: Domain[], noun: string) {
+    const [, failed] = await Promise.all([
+      enrichVisible(ds, true),
+      marketsOn
+        ? refreshMarketListings(ds.map((d) => d.domainName)).catch(() => [
+            'your markets',
+          ])
+        : [],
+    ]);
+    if (failed.length)
+      toast.warning(`Refreshed ${noun}`, {
+        description: `Couldn’t read listings from ${failed.join(', ')}.`,
+      });
+    else toast.success(`Refreshed ${noun}`);
+  }
+  const refreshDomain = (d: Domain) => void refreshNames([d], d.domainName);
 
   // CSV export: an in-flight flag (dialog open + write) and a transient result
   // note ("Exported N rows to …" / an error) that clears itself after a moment.
@@ -1114,10 +1498,15 @@ export default function Domains() {
   // Distinct filter options with per-option domain counts, derived from the
   // loaded portfolio. Counts are over the whole portfolio (independent of the
   // other active filters), matching the Nameservers and Folder filters.
-  // Imported names count alongside the registrar rows.
+  // Imported names count alongside the registrar rows, less those already in
+  // Archive (sold, deleted, or long expired).
+  const ownedImported = useMemo(
+    () => importedList.filter((d) => !archiveLabelOf(d)),
+    [importedList, archiveLabelOf],
+  );
   const ownedRows = useMemo(
-    () => [...portfolio, ...importedList],
-    [portfolio, importedList],
+    () => [...portfolio, ...ownedImported],
+    [portfolio, ownedImported],
   );
   const tldOptions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1131,65 +1520,17 @@ export default function Domains() {
       count,
     })).sort((a, b) => a.value.localeCompare(b.value));
   }, [ownedRows]);
-  // One option per account (keyed by account id), so accounts of the same
-  // registrar can be filtered apart or, by multi-selecting, together. Labelled
-  // "Registrar · nickname" / "Registrar #2" / "Registrar". Then, past a line,
-  // the names you added, by the registrar you gave them (a faint building, no
-  // logo, as no account backs them), with Unknown last.
-  const registrarOptions = useMemo(() => {
-    const acc = new Map<
-      string,
-      { label: string; registrar: string; count: number }
-    >();
-    for (const d of portfolio) {
-      const value = d.accountId ?? d.registrar;
-      const existing = acc.get(value);
-      if (existing) existing.count += 1;
-      else
-        acc.set(value, {
-          label: accountTitle(
-            registrarLabel(d.registrar, portfolioRegistrarLabels),
-            d.accountLabel,
-            multipleAccounts.has(d.registrar),
-          ),
-          registrar: d.registrar,
-          count: 1,
-        });
-    }
-    const accounts = Array.from(acc, ([value, v]) => ({
-      value,
-      label: v.label,
-      count: v.count,
-      icon: (
-        <RegistrarLogo
-          name={v.registrar as RegistrarName}
-          label={v.label}
-          className="size-4"
-        />
+  // One option per account, then the registrars of the names you added
+  // (lib/registrar-filter.tsx, shared with Renewals).
+  const registrarOptions = useMemo(
+    () =>
+      registrarFilterOptions(
+        [...portfolio, ...ownedImported],
+        portfolioRegistrarLabels,
+        multipleAccounts,
       ),
-    })).sort((a, b) => a.label.localeCompare(b.label));
-    const imported = new Map<string, { label: string; count: number }>();
-    for (const d of importedList) {
-      const label = importedRegistrarName(d, portfolioRegistrarLabels);
-      const value = importedRegistrarValue(label);
-      const existing = imported.get(value);
-      if (existing) existing.count += 1;
-      else imported.set(value, { label: label || 'Unknown', count: 1 });
-    }
-    const unknown = importedRegistrarValue('');
-    const added: FilterOption[] = Array.from(imported, ([value, v]) => ({
-      value,
-      label: v.label,
-      count: v.count,
-      icon: <ImportedRegistrarIcon />,
-    })).sort(
-      (a, b) =>
-        Number(a.value === unknown) - Number(b.value === unknown) ||
-        a.label.localeCompare(b.label),
-    );
-    if (accounts.length > 0 && added.length > 0) added[0].divider = true;
-    return [...accounts, ...added];
-  }, [portfolio, importedList, portfolioRegistrarLabels, multipleAccounts]);
+    [portfolio, ownedImported, portfolioRegistrarLabels, multipleAccounts],
+  );
 
   // Nameserver groups (by base domain, with per-provider splits) plus the set of
   // groups each domain belongs to. Derived from `merged`, so it fills in as
@@ -1201,7 +1542,7 @@ export default function Domains() {
     for (const d of merged) {
       const keys = new Set<string>();
       for (const host of d.nameservers) {
-        const group = nameserverGroup(host);
+        const group = nameserverGroup(host, marketCatalog);
         if (!group) continue;
         // Count each domain once per group even with multiple hosts in it.
         if (!keys.has(group.key)) {
@@ -1219,82 +1560,89 @@ export default function Domains() {
       count: v.count,
     })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
     return { nsGroups: groups, nsKeysByDomain: keysByDomain };
-  }, [merged]);
+  }, [merged, marketCatalog]);
 
-  // Owned: the Folder filter offers the user's folders, None, and Hidden.
-  // Archive: the same control filters by status (Sold, Dropped, …).
-  const { ownedFolderOptions, archiveStatusOptions, ownedCount, archiveCount } =
-    useMemo(() => {
-      const counts: Record<string, number> = {};
-      const status: Record<ArchiveLabel, number> = {
-        sold: 0,
-        dropped: 0,
-        archived: 0,
-        removed: 0,
-      };
-      let noFolder = 0;
-      let hidden = 0;
-      for (const d of listed) {
-        const label = ownership.get(toAscii(d.domainName))?.label;
-        if (label) {
-          status[label] += 1;
-          continue;
-        }
-        const id = folderAssignments[toAscii(d.domainName)];
-        if (id === HIDDEN_FOLDER_ID) hidden += 1;
-        else if (id && folders.some((f) => f.id === id)) {
-          counts[id] = (counts[id] ?? 0) + 1;
-        } else {
-          noFolder += 1;
-        }
-      }
-      const opts = folders.map((f) => ({
-        value: f.id,
-        label: f.name,
-        count: counts[f.id] ?? 0,
-        icon: (
-          <FolderIcon
-            className={cn('size-4 shrink-0', folderColorStyle(f.color).text)}
-            aria-hidden
-          />
-        ),
-      }));
-      opts.push({
-        value: NONE,
-        label: 'None',
-        count: noFolder,
-        icon: (
-          <FolderOffIcon
-            className="size-4 shrink-0 text-muted-foreground/50"
-            aria-hidden
-          />
-        ),
-      });
-      opts.push({
-        value: HIDDEN_FOLDER_ID,
-        label: 'Hidden',
-        count: hidden,
-        icon: <EyeOff className="size-4 shrink-0" aria-hidden />,
-      });
-      const statusOptions = (
-        ['sold', 'dropped', 'archived', 'removed'] as const
-      ).map((label) => ({
-        value: label,
-        label: ARCHIVE_LABEL[label],
-        count: status[label],
-        icon: <EventTypeDot type={label} />,
-      }));
-      const userFolderCount = Object.values(counts).reduce((n, c) => n + c, 0);
-      return {
-        ownedFolderOptions: opts,
-        archiveStatusOptions: statusOptions,
-        // Owned counts what shows by default: Hidden is left out.
-        ownedCount: noFolder + userFolderCount,
-        archiveCount: Object.values(status).reduce((n, c) => n + c, 0),
-      };
-    }, [listed, folders, folderAssignments, ownership]);
+  // The Folder filter offers the user's folders and None, counted over this
+  // tab's names (a name in Archive keeps its folder). Archive also filters by
+  // status (Sold, Deleted, Expired, Removed); Owned by auto-renew (On, Off).
+  const {
+    folderOptions,
+    archiveStatusOptions,
+    autoRenewOptions,
+    ownedCount,
+    archiveCount,
+  } = useMemo(() => {
+    const counts = countFolders(
+      shown,
+      (d) => !!archiveLabelOf(d),
+      folderAssignments,
+      folders,
+    );
+    const inView = archiveView ? counts.archive : counts.owned;
+    const status: Record<ArchiveLabel, number> = {
+      sold: 0,
+      deleted: 0,
+      expired: 0,
+      dropped: 0,
+      removed: 0,
+    };
+    const renew: Record<AutoRenewChoice, number> = {
+      on: 0,
+      off: 0,
+      unknown: 0,
+    };
+    for (const d of shown) {
+      const label = archiveLabelOf(d);
+      if (label) status[label] += 1;
+      else renew[autoRenewChoice(d)] += 1;
+    }
+    const opts = folders.map((f) => ({
+      value: f.id,
+      label: f.name,
+      count: inView[f.id] ?? 0,
+      icon: (
+        <FolderIcon
+          className={cn('size-4 shrink-0', folderColorStyle(f.color).text)}
+          aria-hidden
+        />
+      ),
+    }));
+    opts.push({
+      value: NO_FOLDER,
+      label: 'None',
+      count: inView[NO_FOLDER] ?? 0,
+      icon: (
+        <FolderOffIcon
+          className="size-4 shrink-0 text-muted-foreground/50"
+          aria-hidden
+        />
+      ),
+    });
+    const statusOptions = ARCHIVE_LABELS.map((label) => ({
+      value: label,
+      label: ARCHIVE_LABEL[label],
+      count: status[label],
+      icon: <EventTypeDot type={label} />,
+    }));
+    const sum = (c: Record<string, number>) =>
+      Object.values(c).reduce((n, x) => n + x, 0);
+    return {
+      folderOptions: opts,
+      archiveStatusOptions: statusOptions,
+      autoRenewOptions: [
+        { value: 'on', label: 'On', count: renew.on },
+        { value: 'off', label: 'Off', count: renew.off },
+        // A name you added, whose registrar DomBot can't ask.
+        ...(renew.unknown
+          ? [{ value: 'unknown', label: 'Unknown', count: renew.unknown }]
+          : []),
+      ],
+      ownedCount: sum(counts.owned),
+      archiveCount: sum(counts.archive),
+    };
+  }, [shown, folders, folderAssignments, archiveLabelOf, archiveView]);
 
-  // The filter bar's fields, in the Add filter menu's order (the order the
+  // The filter bar's fields, in the Filters menu's order (the order the
   // old filter buttons had). Each set field shows as a chip; clearing is per
   // chip.
   const currency = settings?.preferredCurrency ?? DEFAULT_CURRENCY;
@@ -1316,6 +1664,9 @@ export default function Domains() {
     presets: DatePresetId[],
     dayOf: (d: Domain) => string | null | undefined,
     icon?: typeof CalendarClock,
+    matches: (d: Domain, r: DateRange) => boolean = (d, r) =>
+      matchesDateRange(dayOf(d), r),
+    presetIcons?: Partial<Record<DatePresetId, React.ReactNode>>,
   ) =>
     dateRangeField({
       key,
@@ -1323,25 +1674,27 @@ export default function Domains() {
       icon,
       range,
       presets,
-      count: (r) => shown.filter((d) => matchesDateRange(dayOf(d), r)).length,
+      presetIcons,
+      // Over this tab's names only (Archive rows carry their last expiry).
+      count: (r) =>
+        shown.filter(
+          (d) => !archiveLabelOf(d) === !archiveView && matches(d, r),
+        ).length,
       onChange: (next) => {
         set(next);
         setPage(0);
       },
     });
   const purchaseOf = (d: Domain) => purchases[toAscii(d.domainName)];
+  /** What's recorded as paid for a name, for its menu's wording. */
+  const paidKind = (d: Domain) => {
+    const p = purchaseOf(d);
+    return p?.purchaseDate || p?.amount
+      ? (p.purchaseType ?? 'purchased')
+      : null;
+  };
+  // TLD first in the Filters menu, though never a default chip.
   const filterFields: FilterField[] = [
-    listFilter(
-      {
-        key: 'registrar',
-        label: 'Registrar',
-        icon: Building2,
-        options: registrarOptions,
-        selected: registrar,
-        plural: 'registrars',
-      },
-      setRegistrar,
-    ),
     listFilter(
       {
         key: 'tld',
@@ -1355,40 +1708,61 @@ export default function Domains() {
     ),
     listFilter(
       {
-        key: 'dns',
-        label: 'Nameservers',
-        icon: Server,
-        options: nsGroups,
-        selected: ns,
-        plural: 'providers',
+        key: 'registrar',
+        label: 'Registrar',
+        icon: Building2,
+        options: registrarOptions,
+        selected: registrar,
+        plural: 'registrars',
       },
-      setNs,
+      setRegistrar,
     ),
-    // Owned: folders and Hidden. Archive: status.
+    // TLD, Registrar and Folder first, as on every table; then, on
+    // Archive, the status.
     ...(!archiveView || archiveCount > 0
       ? [
           listFilter(
             {
               key: 'folder',
-              label: archiveView ? 'Status' : 'Folder',
+              label: 'Folder',
               icon: FolderIcon,
-              options: archiveView ? archiveStatusOptions : ownedFolderOptions,
+              options: folderOptions,
               selected: folder,
-              plural: archiveView ? 'statuses' : 'folders',
+              plural: 'folders',
             },
             setFolder,
+          ),
+        ]
+      : []),
+    ...(archiveView && archiveCount > 0
+      ? [
+          listFilter(
+            {
+              key: 'status',
+              label: 'Status',
+              icon: Archive,
+              options: archiveStatusOptions,
+              selected: status,
+              plural: 'statuses',
+            },
+            setStatus,
           ),
         ]
       : []),
     ...(archiveView
       ? []
       : [
-          {
-            kind: 'custom' as const,
-            key: 'price',
-            label: 'Pricing',
-            icon: CashIcon,
-            summary: rangeSummary(priceMin, priceMax, (n) =>
+          pricingField({
+            value: pricingFilter,
+            onChange: (next) => {
+              setPricingFilter(next);
+              setPage(0);
+            },
+            prices: shown
+              .filter((d) => !archiveLabelOf(d))
+              .map((d) => listPrices[toAscii(d.domainName)]),
+            currency,
+            format: (n) =>
               formatMoney(
                 String(n),
                 currency,
@@ -1396,29 +1770,69 @@ export default function Domains() {
                 settings?.numberFormat ?? DEFAULT_NUMBER_FORMAT,
                 true,
               ),
-            ),
-            onClear: () => {
-              setPriceMin('');
-              setPriceMax('');
+          }),
+        ]),
+    // Markets: only once a market account is connected; after Pricing.
+    ...(marketsOn
+      ? [
+          marketsField({
+            value: marketsFilter,
+            onChange: (next) => {
+              setMarketsFilter(next);
               setPage(0);
             },
-            content: (
-              <RangeInputs
-                label="BIN price"
-                min={priceMin}
-                max={priceMax}
-                onChange={(min, max) => {
-                  setPriceMin(min);
-                  setPriceMax(max);
-                  setPage(0);
-                }}
-                currency={currency}
-              />
-            ),
-          },
+            markets: listingMarkets.map((id) => ({
+              id,
+              name: marketCatalog.find((m) => m.id === id)?.name ?? id,
+            })),
+            // The view's own names: Owned leaves Archive out, and back.
+            rows: shown
+              .filter((d) => !archiveLabelOf(d) === !archiveView)
+              .map((d) => ({
+                listings: marketListings[toAscii(d.domainName)],
+                mine: listPrices[toAscii(d.domainName)],
+              })),
+            currency,
+            format: (n) =>
+              formatMoney(
+                String(n),
+                currency,
+                currency,
+                settings?.numberFormat ?? DEFAULT_NUMBER_FORMAT,
+                true,
+              ),
+          }),
+        ]
+      : []),
+    dateFilter(
+      'expirationDate',
+      'Expiration',
+      expires,
+      setExpires,
+      EXPIRATION_PRESETS,
+      (d) => utcDay(d.expirationDate),
+      CalendarClock,
+      matchesExpiration,
+      EXPIRATION_DOTS,
+    ),
+    // Owned only: what you're letting go (auto-renew off), after Expiration.
+    ...(!ownedView
+      ? []
+      : [
+          listFilter(
+            {
+              key: 'autoRenew',
+              label: 'Auto-renew',
+              icon: RotateCw,
+              options: autoRenewOptions,
+              selected: autoRenewFilter,
+              plural: 'values',
+            },
+            setAutoRenewFilter,
+          ),
         ]),
-    // Created is an Active column, so its filter is Active only.
-    ...(archiveView
+    // Created is an Owned column, so its filter is Owned only.
+    ...(!ownedView
       ? []
       : [
           dateFilter(
@@ -1428,17 +1842,9 @@ export default function Domains() {
             setCreated,
             PAST_DATE_PRESETS,
             (d) => utcDay(d.createdDate),
+            Calendar1,
           ),
         ]),
-    dateFilter(
-      'expirationDate',
-      'Expiration',
-      expires,
-      setExpires,
-      FUTURE_DATE_PRESETS,
-      (d) => utcDay(d.expirationDate),
-      CalendarClock,
-    ),
     dateFilter(
       'purchaseDate',
       'Purchased',
@@ -1446,6 +1852,7 @@ export default function Domains() {
       setPurchased,
       PAST_DATE_PRESETS,
       (d) => purchaseOf(d)?.purchaseDate,
+      CalendarPlus2,
     ),
     ...(archiveView
       ? [
@@ -1456,19 +1863,47 @@ export default function Domains() {
             setSold,
             PAST_DATE_PRESETS,
             (d) => purchaseOf(d)?.saleDate,
+            CalendarCheck,
           ),
         ]
       : []),
+    // Last in the Filters menu: the least used.
+    listFilter(
+      {
+        key: 'dns',
+        label: 'Nameservers',
+        icon: Server,
+        options: nsGroups,
+        selected: ns,
+        plural: 'providers',
+      },
+      setNs,
+    ),
   ];
 
   // Each tab remembers its own columns on this device. A date filter keeps
   // its column on screen, where the layout puts it, while it narrows.
-  const columnView = archiveView ? 'archive' : 'active';
-  const layoutColumnsForView = LAYOUT_COLUMNS[columnView];
+  const columnView = view;
+  const layoutColumnsForView = useMemo(
+    () =>
+      LAYOUT_COLUMNS[columnView]
+        // The `listing` slot becomes one column per connected market.
+        .flatMap((c) =>
+          c.key === 'listing'
+            ? listingMarkets.map((m) => ({ ...c, key: listingColumnKey(m) }))
+            : [c],
+        )
+        .filter((c) => marketsOn || !isMarketColumnKey(c.key)),
+    [columnView, marketsOn, listingMarkets],
+  );
   const { layout: columnLayout, setLayout: setColumnLayout } = useColumnLayout(
     `domains.${columnView}`,
     layoutColumnsForView,
   );
+  const marketFilter = useMemo(() => {
+    const f = toMarketFilter(marketsFilter, currency);
+    return marketsOn && isMarketFilterSet(f) ? f : null;
+  }, [marketsFilter, currency, marketsOn]);
   const filteredDateColumns = useMemo(
     () =>
       (
@@ -1480,8 +1915,28 @@ export default function Domains() {
         ] as const
       )
         .filter(([range]) => isDateRangeSet(range))
-        .map(([, key]) => key),
-    [created, expires, purchased, sold],
+        .map(([, key]): string => key)
+        // A Markets filter keeps its markets' columns on screen too.
+        .concat(
+          marketFilter
+            ? listingMarkets
+                .filter(
+                  (m) =>
+                    !marketsFilter.markets.length ||
+                    marketsFilter.markets.includes(m),
+                )
+                .map(listingColumnKey)
+            : [],
+        ),
+    [
+      created,
+      expires,
+      purchased,
+      sold,
+      marketFilter,
+      marketsFilter.markets,
+      listingMarkets,
+    ],
   );
   const shownColumnKeys = applyColumnLayout(
     layoutColumnsForView,
@@ -1503,20 +1958,80 @@ export default function Domains() {
     setSortDir(useDefault ? fallback.sortDir : 'asc');
   }, [shownColumnKeys, sortKey]);
 
-  function setListView(next: 'owned' | 'archive') {
-    setFolder([]);
-    setPriceMin('');
-    setPriceMax('');
-    // Created is Active only and Sold is Archive only; neither waits,
-    // hidden, to come back.
-    setCreated(NO_DATE_RANGE);
-    setSold(NO_DATE_RANGE);
+  // Listings shows the names for sale: the Markets filter's Active, on and
+  // visible so it can be changed (Not listed, Pending, …). Leaving clears
+  // it, so Owned is every name again. Driven by the URL's view, so the
+  // logo and the Domains tab (both plain links to /) leave it the same way,
+  // and market accounts loading after a ?view=listings link (which flips the
+  // shown view) keep the Status the link picked.
+  const urlView: DomainsView = archiveView
+    ? 'archive'
+    : params.get('view') === 'listings'
+      ? 'listings'
+      : 'owned';
+  const prevView = useRef(urlView);
+  useEffect(() => {
+    const from = prevView.current;
+    if (from === urlView) return;
+    prevView.current = urlView;
+    setMarketsFilter((f) => ({
+      ...f,
+      states: marketStatesForView(from, urlView, f.states),
+    }));
+  }, [urlView]);
+
+  function setListView(next: DomainsView) {
+    // The filters every view has stay: a folder's Owned names, then its
+    // listings, then the ones you no longer hold. Those a view lacks go,
+    // rather than wait hidden to come back.
+    if (next !== 'archive') {
+      setStatus([]);
+      setSold(NO_DATE_RANGE);
+    }
+    if (next !== 'owned') {
+      setAutoRenewFilter([]);
+      setCreated(NO_DATE_RANGE);
+    }
+    if (next === 'archive') setPricingFilter(NO_PRICING_FILTER);
     setPage(0);
     const nextParams = new URLSearchParams(params);
-    if (next === 'archive') nextParams.set('view', 'archive');
-    else nextParams.delete('view');
+    if (next === 'owned') nextParams.delete('view');
+    else nextParams.set('view', next);
     setParams(nextParams, { replace: true });
   }
+
+  // The cards count the markets the Markets filter picks, or all of them.
+  const cardMarkets = marketsFilter.markets.length
+    ? marketsFilter.markets
+    : listingMarkets;
+  // The same days the Expiration filter's shortcuts pick.
+  const expiresWithin = useCallback(
+    (d: Domain) => matchesExpiration(d, presetRange('next30')),
+    [],
+  );
+
+  // The Listings switch's count: owned names live on a connected market,
+  // over the whole portfolio like the other counts.
+  const listedCount = useMemo(
+    () =>
+      shown.filter(
+        (d) =>
+          !archiveLabelOf(d) &&
+          (marketListings[toAscii(d.domainName)] ?? []).some(
+            (l) =>
+              listingMarkets.includes(l.market) && marketState(l) === 'active',
+          ),
+      ).length,
+    [shown, archiveLabelOf, marketListings, listingMarkets],
+  );
+
+  const askingFilter = useMemo(
+    () =>
+      isPricingFilterSet(pricingFilter)
+        ? toAskingFilter(pricingFilter, currency)
+        : null,
+    [pricingFilter, currency],
+  );
 
   // Filter → sort. Pagination is applied after, on the sorted result.
   const filtered = useMemo(() => {
@@ -1528,13 +2043,7 @@ export default function Domains() {
       // the names you added by their registrar.
       if (
         registrar.length > 0 &&
-        !registrar.includes(
-          d.source === 'imported'
-            ? importedRegistrarValue(
-                importedRegistrarName(d, portfolioRegistrarLabels),
-              )
-            : (d.accountId ?? d.registrar),
-        )
+        !registrar.includes(registrarFilterValue(d, portfolioRegistrarLabels))
       )
         return false;
       // Nameservers: keep a domain in ANY selected nameserver group.
@@ -1542,42 +2051,50 @@ export default function Domains() {
         const keys = nsKeysByDomain.get(domainKey(d));
         if (!keys || !ns.some((k) => keys.has(k))) return false;
       }
-      if (pricingFilter && !archiveView) {
-        const price = Number(listPrices[toAscii(d.domainName)]?.amount ?? 0);
-        if (priceMin !== '' && price < Number(priceMin)) return false;
-        if (priceMax !== '' && price > Number(priceMax)) return false;
-      }
+      if (
+        marketFilter &&
+        !matchesMarketFilter(
+          marketListings[toAscii(d.domainName)],
+          listPrices[toAscii(d.domainName)],
+          marketFilter,
+          listingMarkets,
+        )
+      )
+        return false;
+      if (
+        askingFilter &&
+        !archiveView &&
+        !matchesAsking(listPrices[toAscii(d.domainName)], askingFilter)
+      )
+        return false;
       // Date bounds are inclusive calendar days. A blank date on the row
       // stays out. Sold is an Archive column, so that bound waits there.
       const record = purchases[toAscii(d.domainName)];
-      if (!archiveView && !matchesDateRange(utcDay(d.createdDate), created))
+      if (ownedView && !matchesDateRange(utcDay(d.createdDate), created))
         return false;
-      if (!matchesDateRange(utcDay(d.expirationDate), expires)) return false;
+      if (!matchesExpiration(d, expires)) return false;
       if (!matchesDateRange(record?.purchaseDate, purchased)) return false;
       if (archiveView && !matchesDateRange(record?.saleDate, sold))
         return false;
-      // Owned vs Archive comes from the event log. In Archive the filter is
-      // the status; in Owned it's the folder (a real folder, Hidden, or None),
-      // and Hidden stays out unless the filter picks it.
+      // Owned vs Archive (shared/ownership.ts). Archive also filters by
+      // status; Owned by auto-renew. The folder (a real folder or None)
+      // filters both tabs.
       {
         const label = archiveLabelOf(d);
-        if (archiveView) {
-          if (!label) return false;
-          if (folder.length > 0 && !folder.includes(label)) return false;
-        } else {
-          if (label) return false;
-          const id = folderAssignments[toAscii(d.domainName)];
-          const bucket = isHiddenFolder(id)
-            ? id!
-            : id && folders.some((f) => f.id === id)
-              ? id
-              : NONE;
-          if (folder.length > 0) {
-            if (!folder.includes(bucket)) return false;
-          } else if (isHiddenFolder(bucket)) {
-            return false;
-          }
-        }
+        if (!label === archiveView) return false;
+        if (archiveView && status.length > 0 && !status.includes(label!))
+          return false;
+        const bucket = folderBucket(
+          folderAssignments[toAscii(d.domainName)],
+          folders,
+        );
+        if (folder.length > 0 && !folder.includes(bucket)) return false;
+        if (
+          ownedView &&
+          autoRenewFilter.length > 0 &&
+          !autoRenewFilter.includes(autoRenewChoice(d))
+        )
+          return false;
       }
       return true;
     });
@@ -1590,15 +2107,14 @@ export default function Domains() {
       if (sortKey === RENEWAL) {
         return pricing[domainKey(d)]?.renewal ?? null;
       }
+      // By folder order (Settings → Folders), as the Folder filter lists
+      // them; an Archive label sorts after every folder.
       if (sortKey === FOLDER) {
         const label = archiveLabelOf(d);
-        if (label) return ARCHIVE_LABEL[label].toLowerCase();
+        if (label) return folders.length + ARCHIVE_LABELS.indexOf(label);
         const id = folderAssignments[toAscii(d.domainName)];
-        return (
-          builtInFolderName(id)?.toLowerCase() ??
-          folders.find((f) => f.id === id)?.name.toLowerCase() ??
-          null
-        );
+        const at = folders.findIndex((f) => f.id === id);
+        return at < 0 ? null : at;
       }
       return col?.sortValue(d, portfolioRegistrarLabels) ?? null;
     };
@@ -1612,12 +2128,15 @@ export default function Domains() {
     registrar,
     ns,
     nsKeysByDomain,
+    marketFilter,
+    listingMarkets,
+    marketListings,
     folder,
+    status,
     folders,
     folderAssignments,
-    pricingFilter,
-    priceMin,
-    priceMax,
+    autoRenewFilter,
+    askingFilter,
     listPrices,
     purchases,
     created,
@@ -1625,6 +2144,7 @@ export default function Domains() {
     purchased,
     sold,
     archiveView,
+    ownedView,
     archiveLabelOf,
     sortKey,
     sortDir,
@@ -1635,23 +2155,70 @@ export default function Domains() {
   const { start, end } = paginate(filtered.length, page, pageSize);
   const visible = filtered.slice(start, end);
 
-  // The selected domains as merged rows, for the bulk bar and dialog.
+  const location = useLocation();
+  const selectionScope = JSON.stringify([
+    location.key,
+    view,
+    archiveView,
+    search,
+    tld,
+    registrar,
+    ns,
+    marketsFilter,
+    folder,
+    status,
+    autoRenewFilter,
+    pricingFilter,
+    created,
+    expires,
+    purchased,
+    sold,
+  ]);
+  const filteredKeys = useMemo(() => filtered.map(domainKey), [filtered]);
+  const {
+    selected,
+    toggle: toggleSelected,
+    setMany: setSelectedMany,
+    clear: clearSelection,
+  } = useTableSelection(selectionScope, filteredKeys);
+  useEffect(() => {
+    setListPriceFor(null);
+    setBulkNotesFor(null);
+    setMarketAction(null);
+    setOwnershipDialog(null);
+    setPurchaseFor(null);
+    setMarkSoldFor(null);
+    setBulkDialog(null);
+  }, [selectionScope]);
+  // Every bulk action uses exactly the checked names in the current result,
+  // including deliberate selections on its other pages.
   const selectedDomains = useMemo(
-    () => shown.filter((d) => selected.has(domainKey(d))),
-    [shown, selected],
+    () => filtered.filter((d) => selected.has(domainKey(d))),
+    [filtered, selected],
   );
+
   // Bulk: re-fetch every selected domain's detail from its registrar, bypassing
   // the detail cache (their cells show skeletons while in flight).
   // Registrar actions act on the selected names an account still holds.
   // The selected names at a connected account: what registrar actions run on.
-  const selectedHeld = selectedDomains.filter(
-    (d) => !d.departed && d.source !== 'imported',
-  );
+  // The bulk Folder menu's counts: selected names per folder (or None).
+  const selectedFolderCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const d of selectedDomains) {
+      const bucket = folderBucket(
+        folderAssignments[toAscii(d.domainName)],
+        folders,
+      );
+      counts[bucket] = (counts[bucket] ?? 0) + 1;
+    }
+    return counts;
+  }, [selectedDomains, folderAssignments, folders]);
+  const selectedHeld = selectedDomains.filter(isHeld);
+  // Bulk Retry failed finds the job's names here, selected or not.
+  const allHeld = useMemo(() => merged.filter(isHeld), [merged]);
   const bulkRefresh = () => {
-    const n = selectedHeld.length;
-    void enrichVisible(selectedHeld, true).then(() =>
-      toast.success(`Refreshed ${n} domain${n === 1 ? '' : 's'}`),
-    );
+    const n = selectedDomains.length;
+    void refreshNames(selectedDomains, `${n} domain${n === 1 ? '' : 's'}`);
   };
   function applyFolders(domainsToMove: Domain[], folderId: string | null) {
     const keys = domainsToMove.map((domain) => domainKey(domain));
@@ -1664,9 +2231,7 @@ export default function Domains() {
         folderId === null
           ? `Removed ${noun} from their folders`
           : `Moved ${noun} to ${
-              builtInFolderName(folderId) ??
-              folders.find((folder) => folder.id === folderId)?.name ??
-              'folder'
+              folders.find((folder) => folder.id === folderId)?.name ?? 'folder'
             }`,
       );
     });
@@ -1681,16 +2246,45 @@ export default function Domains() {
     }));
 
   function openOwnership(action: OwnershipAction, ds: Domain[]) {
-    if (action === 'sold' && ds.length === 1) setMarkSoldFor(ds[0]);
-    else setOwnershipDialog({ action, domains: ds });
-  }
-
-  // Moving one name back is one click (and reversible); many go through the
-  // dialog. Only a name an account still holds offers it.
-  function moveBackToOwned(d: Domain) {
-    void restoreOwned([d.domainName]).then(() =>
-      toast.success(`Moved ${d.domainName} back to Owned`),
+    if (action === 'purchase') {
+      // Like Record sale: a name with a purchase on record edits it from its
+      // row. One name left gets the purchase dialog, which also takes notes.
+      const unpaid = ds.filter((d) => {
+        const record = purchaseOf(d);
+        return !record?.purchaseDate && !record?.amount;
+      });
+      if (unpaid.length === 0)
+        toast.info(
+          ds.length === 1
+            ? `${ds[0].domainName} already has a purchase on record`
+            : 'These already have a purchase on record',
+          { description: 'Edit a purchase from its row.' },
+        );
+      else if (unpaid.length === 1) setPurchaseFor(unpaid[0]);
+      else setOwnershipDialog({ action, domains: unpaid });
+      return;
+    }
+    if (action !== 'sold') {
+      setOwnershipDialog({ action, domains: ds });
+      return;
+    }
+    // Record sale records new sales: a name with one on record edits it from
+    // its row, so it stays out (a priced bulk sale would replace it). One
+    // name left gets the sale dialog, which also takes fees.
+    const unsold = ds.filter(
+      (d) => !ownership.get(toAscii(d.domainName))?.sale,
     );
+    if (unsold.length === 0) {
+      toast.info(
+        ds.length === 1
+          ? `${ds[0].domainName} already has a sale on record`
+          : 'These already have a sale on record',
+        { description: 'Edit a sale from its row.' },
+      );
+      return;
+    }
+    if (unsold.length === 1) setMarkSoldFor(unsold[0]);
+    else setOwnershipDialog({ action, domains: unsold });
   }
 
   // After a bulk ownership action the names leave this view: clear them.
@@ -1755,7 +2349,11 @@ export default function Domains() {
         listPrices,
         pricing,
         manualPrices: await window.api.getManualPrices(),
-        archiveLabel: (name) => ownership.get(name)?.label ?? null,
+        spellings: useAppStore.getState().domainSpellings,
+        statusOf: (d) => {
+          const st = standingOfRow(d);
+          return st.label ?? (st.salePending ? 'sold' : null);
+        },
         accountName: (d) =>
           accountName(registrars, d.accountId ?? d.registrar) ??
           registrarLabel(d.registrar, portfolioRegistrarLabels),
@@ -1790,7 +2388,10 @@ export default function Domains() {
       const key = domainKey(d);
       return (
         <div className="flex items-center justify-between gap-2">
-          {col.render(d, portfolioRegistrarLabels)}
+          <span className="inline-flex items-center gap-2">
+            {col.render(d, portfolioRegistrarLabels)}
+            <SoldBadge standing={standingOfRow(d)} underWay={saleUnderWay(d)} />
+          </span>
           <div className="flex items-center">
             <NotesButton
               domainName={d.domainName}
@@ -1803,22 +2404,30 @@ export default function Domains() {
               folders={folders}
               folderId={folderAssignments[toAscii(d.domainName)]}
               onRefresh={() => refreshDomain(d)}
+              onNameservers={() => setNameserversFor(d)}
               onUrlForwarding={() => setUrlForwardingFor(d)}
               onEmailForwarding={() => setEmailForwardingFor(d)}
               onAuthCode={() => setAuthCodeFor(d)}
               onRenew={() => setRenewFor(d)}
               onNotes={() => setNotesFor(key)}
+              onCapitalization={() => setCapitalizationFor(d.domainName)}
               onEditPurchase={() => setPurchaseFor(d)}
               onEditSale={() => setSaleFor(d)}
               onEditListPrice={() => setListPriceFor([d])}
               onEditDetails={() => setDetailsFor(d)}
               onAssignFolder={(folderId) => applyFolders([d], folderId)}
               archive={archiveLabelOf(d)}
+              sold={!!ownership.get(toAscii(d.domainName))?.sale}
+              paid={paidKind(d)}
+              removable={d.departed === true || d.source === 'imported'}
               onMarkSold={() => openOwnership('sold', [d])}
-              onMarkDropped={() => openOwnership('dropped', [d])}
-              onMarkArchived={() => openOwnership('archived', [d])}
-              onRestoreOwned={() => moveBackToOwned(d)}
               onDelete={() => openOwnership('delete', [d])}
+              onMarket={
+                marketsOn
+                  ? (action) => setMarketAction({ action, domains: [d] })
+                  : undefined
+              }
+              marketReasons={marketReasonsFor([d])}
             />
           </div>
         </div>
@@ -1828,6 +2437,14 @@ export default function Domains() {
       return <CellSkeleton align={col.align} />;
     if (d.unregistered && registration)
       return <span className="text-muted-foreground">—</span>;
+    // Archive: the name isn't yours, so its expiry (often the new holder's,
+    // from the lookup) is plain grey, with no countdown or pill.
+    if (archiveView && col.key === 'expirationDate')
+      return (
+        <span className="font-mono text-muted-foreground tabular-nums">
+          {d.expirationDate ? fmtDate(d.expirationDate) : '—'}
+        </span>
+      );
     if (col.key === 'registrar' && d.registrationRegistrar)
       return (
         <span
@@ -1885,12 +2502,27 @@ export default function Domains() {
         headClassName: 'w-0',
         cellClassName: 'w-0 pr-3',
         cell: (d) => (
-          <RenewalCell info={pricing[domainKey(d)]} loading={pricingLoading} />
+          <RenewalCell
+            info={pricing[domainKey(d)]}
+            loading={pricingLoading}
+            preferred={currency}
+            numberFormat={settings?.numberFormat ?? DEFAULT_NUMBER_FORMAT}
+            quoteTarget={
+              !archiveView && d.source === 'registrar' && d.accountId
+                ? targetOf(d)
+                : undefined
+            }
+          />
         ),
       };
     const col = columnByKey.get(key)!;
     return {
-      label: col.label,
+      label: col.tooltip ? (
+        <span title={col.tooltip}>{col.label}</span>
+      ) : (
+        col.label
+      ),
+      title: col.label,
       align: col.align,
       compact: col.compact,
       hideOnMobile: col.hideOnMobile,
@@ -1904,50 +2536,56 @@ export default function Domains() {
     ...dataColumn(c.key),
   }));
 
-  // Sync failures, in red under the Sync button: the whole sync, or which
-  // accounts failed (their errors are on their cards in Settings → Registrars).
-  const syncErrors = (portfolioError || portfolioErrors.length > 0) && (
-    <div className="flex flex-col items-end gap-0.5 text-right text-xs text-destructive">
-      {portfolioError && <p>Sync failed: {portfolioError}</p>}
-      {portfolioErrors.length > 0 && (
-        <p>
-          {portfolioErrors
-            .map((e) =>
-              accountTitle(
-                registrarLabel(e.registrar, portfolioRegistrarLabels),
-                e.accountLabel,
-                multipleAccounts.has(e.registrar),
-              ),
-            )
-            .join(', ')}{' '}
-          failed to sync ·{' '}
-          <Link
-            to="/settings?tab=registrars"
-            className="whitespace-nowrap underline underline-offset-4"
-          >
-            Registrar settings
-          </Link>
-        </p>
-      )}
-    </div>
-  );
+  // Sync failures: the whole sync, or which accounts failed. They show as a
+  // red alert icon beside Sync now, these words in its tooltip; it opens
+  // Settings → Sync, which has each account's error.
+  const failedAccounts = [
+    ...portfolioErrors.map((e) =>
+      accountTitle(
+        registrarLabel(e.registrar, portfolioRegistrarLabels),
+        e.accountLabel,
+        multipleAccounts.has(e.registrar),
+      ),
+    ),
+    ...marketSyncProblems.map((p) => p.account),
+  ];
+  const syncTrouble = [
+    portfolioError && `Sync failed: ${portfolioError}`,
+    failedAccounts.length > 0 && `${failedAccounts.join(', ')} failed to sync`,
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col">
       {/* Title and filters scroll away on a short screen so the column names
           and the row-count bar keep a slice of the page. The -m-1 p-1
           pair leaves room for focus rings, which the scroll box would clip. */}
-      <div className="-m-1 flex min-h-0 flex-col gap-[13px] overflow-y-auto p-1">
-        <div className="flex items-start justify-between gap-x-6">
+      <div className="-m-1 flex min-h-0 flex-col gap-[13px] overflow-y-auto p-1 short:gap-[9px]">
+        <div className="mb-1 flex items-start justify-between gap-x-6 short:mb-[7px]">
           {/* Centred on the 36px Sync button beside it. */}
-          <h1 className="mt-1.5 min-w-0 text-2xl font-bold leading-none sm:mt-0.5 sm:text-[32px]">
+          <h1 className="mt-1.5 flex min-w-0 items-baseline gap-2.5 text-2xl font-bold leading-none sm:mt-0.5 sm:text-[32px]">
             Domains
+            {/* The view, again: the switch is easy to miss below the cards. */}
+            <span className="text-sm font-semibold uppercase tracking-wider text-brand sm:text-base">
+              {VIEW_TITLE[view]}
+            </span>
           </h1>
-          <div className="flex shrink-0 flex-col items-end gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {syncTrouble && (
+              <Link
+                to="/settings?tab=sync"
+                title={syncTrouble}
+                aria-label={`${syncTrouble}. Open Sync settings.`}
+                className="flex size-9 items-center justify-center rounded-md text-destructive hover:brightness-125"
+              >
+                <CircleAlert className="size-5" />
+              </Link>
+            )}
             <SyncSplitButton
-              registrarCount={portfolioRegistrars.length}
               viewCount={nameCount(filtered)}
               allCount={nameCount(shown)}
+              failing={Boolean(syncTrouble)}
               onImport={() => setImporting(true)}
               onExportView={() => void exportCsv(filtered)}
               onExportAll={() =>
@@ -1958,98 +2596,141 @@ export default function Domains() {
                 )
               }
             />
-            {syncErrors && (
-              <div className="hidden max-w-md sm:block">{syncErrors}</div>
-            )}
           </div>
         </div>
 
-        {/* On phones, where the header column is narrow, the sync errors
-            get their own row. */}
-        {syncErrors && <div className="-mt-1.5 sm:hidden">{syncErrors}</div>}
+        {(archiveView ? archiveCount > 0 : ownedCount > 0) && (
+          <DomainsCards
+            view={view}
+            rows={filtered}
+            listings={marketListings}
+            markets={marketsOn ? cardMarkets : []}
+            states={marketsFilter.states}
+            listPrices={listPrices}
+            traffic={marketTraffic.domains}
+            expiresWithin={expiresWithin}
+            archiveLabelOf={archiveLabelOf}
+            pricing={pricing}
+            currency={currency}
+            numberFormat={settings?.numberFormat ?? DEFAULT_NUMBER_FORMAT}
+            fx={exchangeRates}
+            actions={{
+              // The names the card counts: expiring within 30 days, not
+              // renewing on their own.
+              onExpiring: () => {
+                setExpires(presetRange('next30'));
+                setAutoRenewFilter(['off', 'unknown']);
+                setPage(0);
+              },
+              onAutoRenew: () => {
+                setAutoRenewFilter(['on']);
+                setPage(0);
+              },
+              onMarketStates: (states) => {
+                setMarketsFilter({ ...marketsFilter, states });
+                setPage(0);
+              },
+              onPriceComparisons: (comparisons) => {
+                setMarketsFilter({ ...marketsFilter, comparisons });
+                setPage(0);
+              },
+              onListings: () => setListView('listings'),
+              onArchiveStatus: (labels) => {
+                setStatus(labels);
+                setPage(0);
+              },
+            }}
+          />
+        )}
 
         {/* The table always renders — even before a load or with no registrars
           configured — so its toolbar and structure stay put; the empty body row
           carries the contextual prompt (configure a registrar / refresh / no
-          matches). */}
-        {/* Below xl: Active/Archive on the left and the column picker on the
-            right, then the search and filters on their own row. From xl it's
-            one wrapping row again (the inner boxes become `contents`), with
-            Columns at the end. Active/Archive's counts stand in for a subtitle
-            under the title. */}
-        <div className="mt-[7px] flex flex-col gap-5 xl:mt-3 xl:flex-row xl:flex-wrap xl:items-center xl:gap-3.5">
-          <div className="flex items-center justify-between gap-3 xl:contents">
+          matches). Columns is in the table's footer, under the rows. */}
+        {/* One bar per view: each has its own default chips, and its own
+            memory of the ones you removed. */}
+        <FilterToolbar
+          key={view}
+          id={`domains.${view}`}
+          switch={
             <OwnershipSwitch
-              archive={archiveView}
+              view={view}
               ownedCount={ownedCount}
+              listedCount={listedCount}
               archiveCount={archiveCount}
-              onOwned={() => setListView('owned')}
-              onArchive={() => setListView('archive')}
+              listings={marketsOn}
+              onView={setListView}
             />
-            <div className="xl:order-last xl:ml-auto">
-              <ColumnPicker
-                columns={dataColumns}
-                layout={columnLayout}
-                onChange={setColumnLayout}
-                forceVisible={filteredDateColumns}
-              />
-            </div>
-          </div>
-          <FilterToolbar
-            id="domains"
-            className="mt-0 sm:mt-0 xl:contents"
-            search={search}
-            onSearch={(value) => {
-              setSearch(value);
-              setPage(0);
-            }}
-            searchPlaceholder="Search domains…"
-            fields={filterFields}
-            presets={['registrar', 'tld', 'folder']}
-          >
-            {exportNote && (
-              <span
-                className={cn(
-                  // Before Columns, which is last.
-                  'inline-flex items-center gap-1.5 text-sm sm:order-last xl:order-[9998]',
-                  exportNote.error ? 'text-destructive' : 'text-brand',
-                )}
-                role="status"
-              >
-                {!exportNote.error && <CircleCheck className="size-4" />}
-                {exportNote.text}
-              </span>
-            )}
-          </FilterToolbar>
-        </div>
-
-        {/* Bulk action bar — contextual: appears once any row is selected, or
-            while a bulk job is running (as a progress pill). */}
-        <BulkBar
-          domains={selectedDomains}
-          folders={folders}
-          onClear={clearSelection}
-          onRefresh={bulkRefresh}
-          onExport={() => void exportCsv(selectedDomains)}
-          onAssignFolder={(folderId) => applyFolders(selectedDomains, folderId)}
-          onNotes={() => setBulkNotesFor(selectedDomains)}
-          onKind={(kind) =>
-            setBulkDialog({ op: defaultBulkOp(kind, selectedHeld) })
           }
-          onViewJob={() => {
-            if (bulk) setBulkDialog({ op: bulk.op, jobId: bulk.id });
+          search={search}
+          onSearch={(value) => {
+            setSearch(value);
+            setPage(0);
           }}
-          archiveView={archiveView}
-          onOwnership={(action) => openOwnership(action, selectedDomains)}
-          onListPrice={() => setListPriceFor(selectedDomains)}
-        />
+          fields={filterFields}
+          presets={VIEW_FILTERS[view].presets}
+          presetsIfRoom={VIEW_FILTERS[view].ifRoom}
+        >
+          {exportNote && (
+            <span
+              className={cn(
+                // Before Columns, which is last.
+                'order-[9998] inline-flex items-center gap-1.5 text-sm',
+                exportNote.error ? 'text-destructive' : 'text-brand',
+              )}
+              role="status"
+            >
+              {!exportNote.error && <CircleCheck className="size-4" />}
+              {exportNote.text}
+            </span>
+          )}
+        </FilterToolbar>
       </div>
 
       <DataTable
+        // A fresh table each view, so no row of the last one stays (#290).
+        key={view}
         className="mt-[13px]"
+        // The bulk actions float over the table once rows are selected (or
+        // a bulk job's progress, while one runs).
+        floatingBar={
+          (selectedDomains.length > 0 || bulk?.status === 'running') && (
+            <BulkActionsBar
+              domains={selectedDomains}
+              held={selectedHeld}
+              total={filtered.length}
+              folders={folders}
+              folderCounts={selectedFolderCounts}
+              onClear={clearSelection}
+              onRefresh={bulkRefresh}
+              onExport={() => void exportCsv(selectedDomains)}
+              onAssignFolder={(folderId) =>
+                applyFolders(selectedDomains, folderId)
+              }
+              onNotes={() => setBulkNotesFor(selectedDomains)}
+              onKind={(kind) =>
+                setBulkDialog({ op: defaultBulkOp(kind, selectedHeld) })
+              }
+              onViewJob={() => {
+                if (bulk) setBulkDialog({ op: bulk.op, jobId: bulk.id });
+              }}
+              archiveView={archiveView}
+              onOwnership={(action) => openOwnership(action, selectedDomains)}
+              onListPrice={() => setListPriceFor(selectedDomains)}
+              onMarket={
+                marketsOn
+                  ? (action) =>
+                      setMarketAction({ action, domains: selectedDomains })
+                  : undefined
+              }
+              marketReasons={marketReasonsFor(selectedDomains)}
+            />
+          )
+        }
         rows={filtered}
         columns={dataColumns}
         layout={columnLayout}
+        onLayoutChange={setColumnLayout}
         forceVisible={filteredDateColumns}
         rowKey={domainKey}
         sort={{ key: sortKey, dir: sortDir }}
@@ -2059,6 +2740,7 @@ export default function Domains() {
         onPageChange={setPage}
         onPageSizeChange={setPageSize}
         selection={{
+          scope: selectionScope,
           selected,
           toggle: toggleSelected,
           setMany: setSelectedMany,
@@ -2067,35 +2749,34 @@ export default function Domains() {
         }}
         empty={
           noneConfigured && importedList.length === 0 ? (
-            <div className="flex flex-col items-center gap-3 py-4">
-              <div>
-                <p className="font-medium text-foreground">
-                  No registrars configured
-                </p>
-                <p className="mt-0.5">
-                  Add API credentials for a registrar to load your domains into
-                  this table, or import them from a spreadsheet.
-                </p>
-              </div>
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button onClick={() => navigate('/settings?tab=registrars')}>
-                  <Plug />
-                  Configure registrars
-                </Button>
-                <Button variant="outline" onClick={() => setImporting(true)}>
-                  <Upload />
-                  Import domains
-                </Button>
-              </div>
-            </div>
+            // The first screen of a fresh install: neither way in is on the
+            // page otherwise (Import hides in the Sync menu), so these two
+            // are the only empty state with buttons.
+            <EmptyState
+              title="No domains yet"
+              description="Add a registrar account to load your domains, or import them from a spreadsheet."
+            >
+              <Button onClick={() => navigate('/settings?tab=registrars')}>
+                Add registrar account
+              </Button>
+              <Button variant="outline" onClick={() => setImporting(true)}>
+                Import domains
+              </Button>
+            </EmptyState>
           ) : archiveView && archiveCount === 0 ? (
-            'Names you mark Sold, Dropped, or Archived, and names that leave your accounts, show up here.'
+            <EmptyState
+              title="Archive is empty"
+              description="Names you sold or let expire end up here, along with any that left your accounts."
+            />
           ) : portfolio.length === 0 ? (
-            hasLoaded ? (
-              'No domains found in any configured registrar.'
-            ) : (
-              'Your domains show up here after the first sync.'
-            )
+            <EmptyState
+              title="No domains yet"
+              description={
+                hasLoaded
+                  ? "Your registrar accounts don't have any domains."
+                  : 'Your domains show up here after the first sync.'
+              }
+            />
           ) : (
             'No domains match the current filters.'
           )
@@ -2106,6 +2787,12 @@ export default function Domains() {
         <AuthCodeDialog
           domain={authCodeFor}
           onClose={() => setAuthCodeFor(null)}
+        />
+      )}
+      {nameserversFor && (
+        <NameserversDialog
+          domain={nameserversFor}
+          onClose={() => setNameserversFor(null)}
         />
       )}
       {urlForwardingFor && (
@@ -2124,6 +2811,7 @@ export default function Domains() {
         <BulkActionDialog
           initialOp={bulkDialog.op}
           domains={selectedHeld}
+          retryPool={allHeld}
           jobId={bulkDialog.jobId}
           onClose={() => setBulkDialog(null)}
         />
@@ -2134,12 +2822,52 @@ export default function Domains() {
           onClose={() => setDetailsFor(null)}
         />
       )}
+      {capitalizationFor && (
+        <CapitalizationDialog
+          domainName={capitalizationFor}
+          onClose={() => setCapitalizationFor(null)}
+        />
+      )}
       {listPriceFor && (
         <ListPriceDialog
           domains={listPriceFor}
           onClose={() => setListPriceFor(null)}
         />
       )}
+      {listingFor && (
+        <MarketListingDialog
+          domain={listingFor.domain}
+          market={listingFor.market}
+          onClose={() => setListingFor(null)}
+        />
+      )}
+      {marketAction &&
+        (marketAction.action === 'list' || marketAction.action === 'delist' ? (
+          <MarketActionDialog
+            action={marketAction.action}
+            domains={marketAction.domains}
+            onClose={() => setMarketAction(null)}
+          />
+        ) : marketAction.action === 'importPrice' ? (
+          <PriceFromListingsDialog
+            domains={marketAction.domains}
+            onClose={() => setMarketAction(null)}
+          />
+        ) : marketAction.action === 'verificationTxt' ? (
+          <VerificationTxtDialog
+            domains={marketAction.domains}
+            onClose={() => setMarketAction(null)}
+            onStarted={(op, jobId) => {
+              setMarketAction(null);
+              setBulkDialog({ op, jobId });
+            }}
+          />
+        ) : (
+          <RecheckOwnershipDialog
+            domains={marketAction.domains}
+            onClose={() => setMarketAction(null)}
+          />
+        ))}
       {bulkNotesFor && (
         <BulkNotesDialog
           domainNames={bulkNotesFor.map((d) => d.domainName)}
@@ -2170,39 +2898,29 @@ export default function Domains() {
           const { action, domains: ds } = ownershipDialog;
           const close = () => setOwnershipDialog(null);
           const done = () => clearDone(ds);
-          if (action === 'dropped' || action === 'archived')
+          if (action === 'purchase')
             return (
-              <DispositionDialog
-                type={action}
-                items={ownershipItems(ds)}
+              <BulkPurchaseDialog
+                targets={ds.map((domain) => ({ domain }))}
                 onDone={done}
                 onClose={close}
               />
             );
           if (action === 'sold')
             return (
-              <MarkSoldDialog
+              <BulkSaleDialog
                 items={ownershipItems(ds)}
                 onDone={done}
                 onClose={close}
               />
             );
-          if (action === 'restore')
-            return (
-              <RestoreOwnedDialog
-                names={ds.map((d) => d.domainName)}
-                restorable={ds
-                  .filter((d) => {
-                    const o = ownership.get(toAscii(d.domainName));
-                    return !d.departed && o?.event && o.event.source !== 'sync';
-                  })
-                  .map((d) => d.domainName)}
-                onDone={done}
-                onClose={close}
-              />
-            );
+          // Delete: only the names no connected account holds.
           return (
-            <DeleteDomainsDialog domains={ds} onDone={done} onClose={close} />
+            <DeleteDomainsDialog
+              domains={ds.filter((d) => d.departed || d.source === 'imported')}
+              onDone={done}
+              onClose={close}
+            />
           );
         })()}
       {renewFor && (

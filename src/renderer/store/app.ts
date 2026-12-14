@@ -1,11 +1,29 @@
 import { domainKey } from '../../shared/account-key';
 import { toAscii } from '../../shared/domain-name';
+import {
+  findPortfolioRow,
+  stagePortfolioPatch,
+  settlePortfolioPatch,
+  type PortfolioDetailState,
+} from './portfolio-optimism';
 import { create } from 'zustand';
+import { ExchangeRates } from '../../shared/exchange-rates';
+import { DETAIL_PACE, DetailLane } from '../lib/detail-lane';
+import { isRateLimitMessage } from '../../shared/rate-limit';
+import {
+  acceptsBulkSnapshot,
+  applyBulkSnapshot,
+  countSingleMutation,
+  mergeResult,
+  withKnownBulkTargets,
+} from './bulk-state';
 import type {
   ImportedDomain,
   ImportedDomainFields,
   ListPrice,
   ListPriceInput,
+  DomainSpellingInput,
+  DomainSpellingsResult,
   AppInfo,
   AppSettings,
   BulkJob,
@@ -15,6 +33,7 @@ import type {
   DomainOpResult,
   DomainPurchase,
   DomainTarget,
+  DomainTransferOut,
   DomainEvent,
   OwnershipItem,
   PurchaseInput,
@@ -31,14 +50,34 @@ import type {
   RenewalPriceInput,
   RenewalPricing,
 } from '../../shared/ipc';
+import type {
+  MarketAccountView,
+  MarketInfo,
+  MarketListing,
+  MarketSale,
+  MarketTraffic,
+} from '../../shared/markets';
+
+/** Listings grouped by name: one name can be listed on several markets. */
+function byDomain(listings: MarketListing[]): Record<string, MarketListing[]> {
+  const out: Record<string, MarketListing[]> = {};
+  for (const l of listings) (out[toAscii(l.name)] ??= []).push(l);
+  return out;
+}
 
 /** Hard ceiling on any sync — if the main-process fetch hangs (a registrar API
- * that never responds), reject so the "Syncing…" state can't stick forever. */
-const SYNC_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+ * that never responds), reject so the "Syncing…" state can't stick forever.
+ * Each API request may take 90 seconds and be retried, and a big portfolio
+ * makes many, so this sits well above that. */
+const SYNC_TIMEOUT_MINUTES = 15;
+const SYNC_TIMEOUT_MS = SYNC_TIMEOUT_MINUTES * 60 * 1000;
 function withSyncTimeout<T>(p: Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
-      () => reject(new Error('Sync timed out after 5 minutes')),
+      () =>
+        reject(
+          new Error(`Sync timed out after ${SYNC_TIMEOUT_MINUTES} minutes`),
+        ),
       SYNC_TIMEOUT_MS,
     );
     p.then(
@@ -63,6 +102,35 @@ const enrichFailed = new Set<string>();
 // Guard so the eager whole-portfolio detail load doesn't overlap itself (which
 // would toggle its loading flag off while a pass is still running).
 let detailAllInFlight = false;
+
+// Detail reads for a registrar with a tight API quota go through one paced
+// lane per account (see lib/detail-lane), so they can take a while to settle.
+// The epoch moves on whenever the bookkeeping above resets; a read that
+// settles after that leaves the new pass's state alone.
+const detailLanes = new Map<string, DetailLane>();
+let enrichEpoch = 0;
+
+function laneFor(d: Domain): DetailLane | null {
+  const pace = DETAIL_PACE[d.registrar as RegistrarName];
+  if (!pace) return null;
+  const id = d.accountId ?? d.registrar;
+  let lane = detailLanes.get(id);
+  if (!lane) {
+    lane = new DetailLane(pace);
+    detailLanes.set(id, lane);
+  }
+  return lane;
+}
+
+/** Forget every detail read in flight or queued: a Sync or a cache clear makes
+ *  them moot, and the next pass queues whatever is still missing. */
+function resetEnrich(): void {
+  enrichEpoch++;
+  enrichInFlight.clear();
+  enrichFailed.clear();
+  detailAllInFlight = false;
+  for (const lane of detailLanes.values()) lane.clear();
+}
 
 interface AppState {
   appInfo: AppInfo | null;
@@ -126,11 +194,17 @@ interface AppState {
   // Some registrars' list endpoints omit these; we fetch full detail only for
   // on-screen rows that the list left without nameservers. See `enrichVisible`.
   enriched: Record<string, Domain>;
+  optimisticDetail: PortfolioDetailState['optimisticDetail'];
   /** Domains whose detail fetch is currently in flight (for per-cell loading). */
   enriching: Record<string, boolean>;
   /** Fetch detail for on-screen rows. `force` re-fetches even cached rows and
-   * bypasses the registrar/registry cache in main (used after a live refresh). */
-  enrichVisible: (domains: Domain[], force?: boolean) => Promise<void>;
+   * bypasses the registrar/registry cache in main (used after a live refresh).
+   * `background` queues paced registrars' rows behind on-screen ones. */
+  enrichVisible: (
+    domains: Domain[],
+    force?: boolean,
+    background?: boolean,
+  ) => Promise<void>;
   /** True while a whole-portfolio detail (nameserver) load runs, so the
    * Nameservers filter can show that its groups aren't complete yet. */
   detailAllLoading: boolean;
@@ -138,9 +212,9 @@ interface AppState {
    * that backs the Nameservers filter. */
   loadAllDetail: (domains: Domain[]) => Promise<void>;
 
-  // Per-domain writes currently in flight, keyed `${registrar}:${domainName}`,
-  // so a toggled cell can disable itself until the round trip settles.
+  // A row is busy while its account and domain have single or bulk work pending.
   mutating: Record<string, boolean>;
+  singleMutations: Record<string, number>;
   /**
    * Apply one domain operation at its registrar (see shared/ipc `DomainOp`).
    * With `optimistic`, the merged row reflects those fields immediately and
@@ -155,6 +229,14 @@ interface AppState {
     optimistic?: Partial<Domain>,
   ) => Promise<DomainOpResult>;
 
+  // Outbound transfers read for pending sales' names, keyed like `enriched`:
+  // whether the buyer's registrar has asked for the name (Sales' Approve
+  // transfer). Read live, never persisted; null when there is none.
+  transfersOut: Record<string, DomainTransferOut | null>;
+  /** Read one name's transfer-out into `transfersOut`. A failed read stores
+   *  nothing, so the row shows no Approve transfer. */
+  loadTransferOut: (target: DomainTarget) => Promise<void>;
+
   // Annual renewal pricing, keyed by `${registrar}:${domainName}`. Backs the
   // Renewals dashboard and the Domains renewal column. Computed in main from
   // local data (base rates + TLD rates + Sync-captured quotes + manual
@@ -163,6 +245,10 @@ interface AppState {
   pricing: Record<string, RenewalPricing>;
   /** Re-read the whole-portfolio pricing map from main (local, no network). */
   loadPricing: () => Promise<void>;
+  /** The shipped archive plus the rates the host fetched since, for
+   *  converting totals into the preferred currency (docs/exchange-rates.md). */
+  exchangeRates: ExchangeRates;
+  loadExchangeRates: () => Promise<void>;
   setManualPrice: (
     domain: string,
     price: RenewalPriceInput | null,
@@ -177,6 +263,7 @@ interface AppState {
   loadFolders: () => Promise<void>;
   createFolder: (input: FolderInput) => Promise<Folder>;
   updateFolder: (id: string, patch: FolderPatch) => Promise<void>;
+  reorderFolders: (ids: string[]) => Promise<void>;
   /** Delete a folder; also drops any local assignments pointing at it. */
   deleteFolder: (id: string) => Promise<void>;
   /** Assign a domain to a folder, or unassign it with a null folderId. */
@@ -219,11 +306,54 @@ interface AppState {
     fields: ImportedDomainFields,
   ) => Promise<void>;
 
+  /** Connected market accounts (Settings → Markets); null until loaded. */
+  marketAccounts: MarketAccountView[] | null;
+  /** Synced listings of enabled market accounts, by normalized domain name. */
+  marketListings: Record<string, MarketListing[]>;
+  /** The markets DomBot supports. */
+  marketCatalog: MarketInfo[];
+  /** Recorded market sales, newest first. */
+  marketSales: MarketSale[];
+  /** Traffic for the Markets page and the views/leads columns. */
+  marketTraffic: MarketTraffic;
+  loadMarkets: () => Promise<void>;
+  /** Swap in the accounts a market API call returned, and reload listings. */
+  setMarketAccounts: (accounts: MarketAccountView[]) => Promise<void>;
+  /**
+   * Re-read these names' listings on every enabled market account (Refresh
+   * on Domains); resolves to the labels of accounts that couldn't be read.
+   */
+  refreshMarketListings: (names: string[]) => Promise<string[]>;
+  /** Every enabled market account is syncing (Sync now, or Settings →
+   * Markets' Sync all); one account's own sync shows on its card alone. */
+  marketsSyncing: boolean;
+  /**
+   * While a Sync runs: each account it covers, keyed `kind:id`, and its last
+   * attempt when the Sync began. Progress counts the accounts that have
+   * attempted since (lib/sync-state.ts).
+   */
+  syncBaseline: Record<string, number | null> | null;
+  /** Sync every enabled market account, then reload what they hold. A failed
+   * account records its error on its card; this throws only when an account
+   * ran out of time (it carries on in the background) or the call failed. */
+  syncMarkets: () => Promise<void>;
+
   /** Asking prices keyed by normalized domain name. */
   listPrices: Record<string, ListPrice>;
   loadListPrices: () => Promise<void>;
   /** Set or clear (all amounts blank) asking prices in one write. */
   saveListPrices: (inputs: ListPriceInput[]) => Promise<void>;
+
+  /** Your capitalization of names, keyed by normalized domain name. */
+  domainSpellings: Record<string, string>;
+  loadDomainSpellings: () => Promise<void>;
+  /**
+   * Set or clear capitalizations, and send them to the markets that show
+   * one. Returns the market listings that refused it.
+   */
+  saveDomainSpellings: (
+    inputs: DomainSpellingInput[],
+  ) => Promise<DomainSpellingsResult['marketErrors']>;
 
   /**
    * Public registration for names on History, keyed by domain name; null for
@@ -239,33 +369,15 @@ interface AppState {
    */
   domainEvents: DomainEvent[];
   loadDomainEvents: () => Promise<void>;
-  /**
-   * Mark names Dropped or Archived on `date` (blank: today). Each `resolves`
-   * closes the alert it answers.
-   */
-  setDispositions: (
-    items: OwnershipItem[],
-    type: 'dropped' | 'archived',
-    date?: string | null,
-  ) => Promise<void>;
   /** Mark names Sold with no price, dated `date` (blank: today). */
   markSold: (items: OwnershipItem[], date?: string | null) => Promise<void>;
-  /** "Move back to Owned": undo Sold, Dropped, or Archived. */
-  restoreOwned: (domainNames: string[]) => Promise<void>;
   setAlertsDismissed: (ids: string[], dismissed: boolean) => Promise<void>;
+  setDeparturesDropped: (ids: string[], dropped: boolean) => Promise<void>;
+  setSaleTransferred: (id: string, transferred: boolean) => Promise<void>;
   /** Undo one of your own events. */
   deleteUserEvent: (id: string) => Promise<void>;
-  /** Delete everything DomBot holds about each name. */
+  /** Delete: everything it holds about names no account holds. */
   deleteDomains: (domainNames: string[]) => Promise<void>;
-
-  // Row selection for bulk actions, keyed `${registrar}:${domainName}`. Lives
-  // here (not in the page) so it survives tab switches; pruned when the
-  // portfolio is replaced so vanished domains don't linger.
-  selected: Set<string>;
-  toggleSelected: (key: string) => void;
-  /** Add or remove many keys at once (the header checkbox). */
-  setSelectedMany: (keys: string[], on: boolean) => void;
-  clearSelection: () => void;
 
   // The bulk job (main owns it; this mirrors it). One at a time.
   bulk: BulkJob | null;
@@ -273,13 +385,18 @@ interface AppState {
   startBulk: (targets: DomainTarget[], op: DomainOp) => Promise<BulkJob>;
   cancelBulk: () => Promise<void>;
   /** Re-read the current/last job from main (launch, or after navigating). */
-  attachBulk: () => Promise<void>;
+  /** `live`: called for a progress or completion event of a running job. */
+  attachBulk: (live?: boolean) => Promise<void>;
   /** Event handlers wired once in App: overlay each item's patch on its row. */
   applyBulkProgress: (p: BulkProgress) => void;
   applyBulkFinished: (job: BulkJob) => void;
 }
 
+let bulkProgressRefresh: Promise<void> | undefined;
+
 /** Global renderer store. Kept intentionally small — grow it as needed. */
+let domainWriteOrder = 0;
+
 export const useAppStore = create<AppState>((set, get) => ({
   appInfo: null,
   mcpInfo: null,
@@ -417,8 +534,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().loadFolders(),
       get().loadPurchases(),
       get().loadListPrices(),
+      get().loadDomainSpellings(),
       get().loadPricing(),
       get().loadRegistrars(),
+      get().loadMarkets(),
+      get().loadExchangeRates(),
     ]).then(() => undefined);
     // Before the first load there's nothing in view to overlay; the launch
     // hydrate path covers a fresh start.
@@ -463,9 +583,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   clearAllCaches: async () => {
     await window.api.clearAllCaches();
-    enrichInFlight.clear();
-    enrichFailed.clear();
-    detailAllInFlight = false;
+    resetEnrich();
     set({
       portfolio: [],
       portfolioErrors: [],
@@ -478,10 +596,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       enriching: {},
       pricing: {},
       detailAllLoading: false,
-      selected: new Set(),
     });
-    // Imported names aren't cache: re-read their prices.
-    await get().loadPricing();
+    // Imported names aren't cache: re-read their prices. Market listings
+    // were cache: re-read what's left.
+    await Promise.all([get().loadPricing(), get().loadMarkets()]);
   },
 
   loadPortfolio: async () => {
@@ -489,10 +607,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const result = await withSyncTimeout(window.api.listPortfolio(true));
       // Fresh summary data invalidates any prior per-domain detail.
-      enrichInFlight.clear();
-      enrichFailed.clear();
-      detailAllInFlight = false;
-      const keys = new Set(result.domains.map(domainKey));
+      resetEnrich();
       set((state) => ({
         portfolio: result.domains,
         portfolioErrors: result.errors,
@@ -506,7 +621,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         enriching: {},
         pricing: {},
         detailAllLoading: false,
-        selected: new Set([...state.selected].filter((k) => keys.has(k))),
       }));
       // Per-registrar sync statuses changed — refresh the shared metadata, and
       // re-read the pricing map: the sync just refreshed renewal quotes and the
@@ -515,6 +629,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       void get().loadPricing();
       void get().loadDomainEvents();
       void get().loadFolders();
+      void get().loadExchangeRates();
     } catch (err) {
       set({
         portfolioLoading: false,
@@ -526,50 +641,55 @@ export const useAppStore = create<AppState>((set, get) => ({
   enriched: {},
   enriching: {},
   mutating: {},
+  singleMutations: {},
+  optimisticDetail: {},
   applyDomainOp: async (target, op, optimistic) => {
     const key = domainKey(target);
-    const state = get();
-    // Base to merge onto: the already-enriched full domain if present, else the
-    // portfolio summary. Absent (a domain not in view) → no row to update, but
-    // the op still runs.
-    const base =
-      state.enriched[key] ?? state.portfolio.find((d) => domainKey(d) === key);
-    const overlay = (patch: Partial<Domain>) =>
-      set((s) => {
-        const current = s.enriched[key] ?? base;
-        if (!current) return {};
-        return { enriched: { ...s.enriched, [key]: { ...current, ...patch } } };
-      });
-    const rollback = () => {
-      if (base) set((s) => ({ enriched: { ...s.enriched, [key]: base } }));
-    };
-
-    if (optimistic) overlay(optimistic);
-    set((s) => ({ mutating: { ...s.mutating, [key]: true } }));
+    const order = ++domainWriteOrder;
+    const startedWithRow = Boolean(findPortfolioRow(get(), key));
+    set((state) => ({
+      ...countSingleMutation(state, key, 1),
+      ...(startedWithRow &&
+        optimistic && {
+          optimisticDetail: stagePortfolioPatch(state, key, order, optimistic),
+        }),
+    }));
+    let result: DomainOpResult | undefined;
     try {
-      const result = await window.api.applyDomainOp(target, op);
-      if (result.status === 'ok') {
-        if (result.patch) overlay(result.patch);
-      } else if (optimistic) {
-        rollback();
-      }
+      result = await window.api.applyDomainOp(target, op);
       return result;
     } catch (err) {
-      if (optimistic) rollback();
       return {
         target,
         status: 'failed',
         message: err instanceof Error ? err.message : String(err),
       };
     } finally {
-      set((s) => {
-        const mutating = { ...s.mutating };
-        delete mutating[key];
-        return { mutating };
-      });
+      set((state) => ({
+        ...countSingleMutation(state, key, -1),
+        ...settlePortfolioPatch(state, key, order, startedWithRow, result),
+      }));
     }
   },
-  enrichVisible: async (domains, force = false) => {
+  transfersOut: {},
+  loadTransferOut: async (target) => {
+    try {
+      const transfer = await window.api.getTransferOut(target);
+      set((s) => ({
+        transfersOut: { ...s.transfersOut, [domainKey(target)]: transfer },
+      }));
+    } catch {
+      // Shown as nothing to approve.
+    }
+  },
+  enrichVisible: async (domains, force = false, background = false) => {
+    // Rows that came on screen while still queued in a paced lane go first.
+    if (!background) {
+      for (const d of domains) {
+        const key = domainKey(d);
+        if (enrichInFlight.has(key)) laneFor(d)?.promote(key);
+      }
+    }
     const todo = domains.filter((d) => {
       const key = domainKey(d);
       // A name that already left the registrar, or one you added by hand, has
@@ -608,55 +728,86 @@ export const useAppStore = create<AppState>((set, get) => ({
         return { enriching };
       });
 
-    const CONCURRENCY = 6;
-    let next = 0;
-    const worker = async (): Promise<void> => {
-      while (next < todo.length) {
-        const d = todo[next++];
-        const key = domainKey(d);
-        try {
-          const detail = await window.api.getDomainDetail(
-            d.registrar as RegistrarName,
-            d.domainName,
-            force,
-            d.accountId,
-          );
-          if (detail) {
-            // detail is a partial — merge it over the list summary.
-            set((state) => ({
-              enriched: { ...state.enriched, [key]: { ...d, ...detail } },
-            }));
-          } else {
-            // No detail available (unsupported TLD etc.) — keep the summary and
-            // don't retry this domain.
-            enrichFailed.add(key);
-          }
-        } catch {
-          // Hard failure — keep summary values and don't retry.
+    const epoch = enrichEpoch;
+    const current = () => epoch === enrichEpoch;
+    const enrichOne = async (d: Domain): Promise<void> => {
+      const key = domainKey(d);
+      const read = (cacheOnly = false) =>
+        window.api.getDomainDetail(
+          d.registrar as RegistrarName,
+          d.domainName,
+          force,
+          d.accountId,
+          cacheOnly,
+        );
+      const lane = laneFor(d);
+      try {
+        // A paced lane waits out a rate limit and tries again itself. Only a
+        // read that has to call the registrar waits its turn there: after a
+        // Sync every row comes back through here, most of them cached.
+        const detail = lane
+          ? ((force ? null : await read(true)) ??
+            (await lane.run(key, () => read(), !background)))
+          : await read();
+        if (!current()) return;
+        if (detail) {
+          // detail is a partial — merge it over the list summary.
+          set((state) => ({
+            enriched: { ...state.enriched, [key]: { ...d, ...detail } },
+          }));
+        } else {
+          // No detail available (unsupported TLD etc.) — keep the summary and
+          // don't retry this domain.
           enrichFailed.add(key);
-        } finally {
+        }
+      } catch (err) {
+        // Hard failure — keep summary values and don't retry. Out of quota
+        // isn't one: the next pass (a page change, a Sync) asks again.
+        const message = err instanceof Error ? err.message : String(err);
+        if (current() && !isRateLimitMessage(message)) enrichFailed.add(key);
+      } finally {
+        if (current()) {
           enrichInFlight.delete(key);
           clearEnriching(key);
         }
       }
     };
-    await Promise.all(
-      Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker),
-    );
+
+    // Paced rows all queue at once (each lane runs one at a time); the rest
+    // share a small pool.
+    const paced = todo.filter((d) => laneFor(d));
+    const free = todo.filter((d) => !laneFor(d));
+    const CONCURRENCY = 6;
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < free.length) await enrichOne(free[next++]);
+    };
+    // A queued run goes in front of the ones before it, so queue urgent rows
+    // last-first to keep the page's order.
+    const queued = background ? paced : [...paced].reverse();
+    await Promise.all([
+      ...queued.map(enrichOne),
+      ...Array.from({ length: Math.min(CONCURRENCY, free.length) }, worker),
+    ]);
   },
 
   detailAllLoading: false,
   loadAllDetail: async (domains) => {
     if (detailAllInFlight) return;
     detailAllInFlight = true;
+    const epoch = enrichEpoch;
     set({ detailAllLoading: true });
     try {
       // enrichVisible fetches only rows still missing detail and dedupes the
       // rest, so passing the whole portfolio loads everything not yet cached.
-      await get().enrichVisible(domains);
+      // Behind on-screen rows: paced lanes take those first.
+      await get().enrichVisible(domains, false, true);
     } finally {
-      detailAllInFlight = false;
-      set({ detailAllLoading: false });
+      // A reset since started its own pass; that one owns the flags now.
+      if (epoch === enrichEpoch) {
+        detailAllInFlight = false;
+        set({ detailAllLoading: false });
+      }
     }
   },
 
@@ -664,6 +815,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadPricing: async () => {
     const pricing = await window.api.getPortfolioPricing();
     set({ pricing });
+  },
+  exchangeRates: new ExchangeRates(),
+  loadExchangeRates: async () => {
+    set({
+      exchangeRates: new ExchangeRates(await window.api.getExchangeRates()),
+    });
   },
   setManualPrice: async (domain, price) => {
     await window.api.setManualPrice(domain, price);
@@ -688,6 +845,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       folders: state.folders.map((f) => (f.id === id ? { ...f, ...patch } : f)),
     }));
+  },
+  reorderFolders: async (ids) => {
+    // Optimistic, so a dropped row doesn't jump back while the write lands;
+    // mirrors the service (unlisted folders keep their order after the rest).
+    const before = get().folders;
+    const rank = new Map(ids.map((id, i) => [id, i]));
+    const listed = before
+      .filter((f) => rank.has(f.id))
+      .sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+    set({ folders: [...listed, ...before.filter((f) => !rank.has(f.id))] });
+    try {
+      await window.api.reorderFolders(ids);
+    } catch (err) {
+      set({ folders: before });
+      throw err;
+    }
   },
   deleteFolder: async (id) => {
     await window.api.deleteFolder(id);
@@ -777,12 +950,89 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     void get().loadPricing();
   },
+  marketAccounts: null,
+  marketListings: {},
+  marketCatalog: [],
+  marketSales: [],
+  marketTraffic: { accountDays: [], domains: {}, byMarket: {} },
+  loadMarkets: async () => {
+    const [accounts, listings, catalog, sales, traffic] = await Promise.all([
+      window.api.listMarketAccounts(),
+      window.api.getMarketListings(),
+      get().marketCatalog.length
+        ? Promise.resolve(get().marketCatalog)
+        : window.api.getMarketCatalog(),
+      window.api.getMarketSales(),
+      window.api.getMarketTraffic(),
+    ]);
+    set({
+      marketAccounts: accounts,
+      marketListings: byDomain(listings),
+      marketCatalog: catalog,
+      marketSales: sales,
+      marketTraffic: traffic,
+    });
+  },
+  setMarketAccounts: async (accounts) => {
+    set({ marketAccounts: accounts });
+    const [listings, sales] = await Promise.all([
+      window.api.getMarketListings(),
+      window.api.getMarketSales(),
+    ]);
+    set({ marketListings: byDomain(listings), marketSales: sales });
+  },
+  refreshMarketListings: async (names) => {
+    const { failed } = await window.api.refreshMarketListings(names);
+    set({ marketListings: byDomain(await window.api.getMarketListings()) });
+    return failed;
+  },
+  marketsSyncing: false,
+  syncBaseline: null,
+  syncMarkets: async () => {
+    set({ marketsSyncing: true });
+    // One account at a time, as auto-sync does, each with its own time
+    // budget: one account's traffic slice alone can take minutes. An account
+    // that runs over keeps syncing in core (a later Sync joins it) while the
+    // rest go ahead.
+    let failure: unknown = null;
+    try {
+      const ids = (get().marketAccounts ?? [])
+        .filter((a) => a.enabled && a.configured)
+        .map((a) => a.id);
+      for (const id of ids) {
+        try {
+          await get().setMarketAccounts(
+            await withSyncTimeout(window.api.syncMarketAccount(id)),
+          );
+        } catch (err) {
+          failure ??= err;
+        }
+      }
+    } finally {
+      // Whatever finished: traffic too, and the sold events a sync records.
+      await Promise.all([get().loadMarkets(), get().loadDomainEvents()]).catch(
+        () => {},
+      );
+      set({ marketsSyncing: false });
+    }
+    if (failure) throw failure;
+  },
   listPrices: {},
   loadListPrices: async () => {
     set({ listPrices: await window.api.getListPrices() });
   },
   saveListPrices: async (inputs) => {
     set({ listPrices: await window.api.setListPrices(inputs) });
+  },
+  domainSpellings: {},
+  loadDomainSpellings: async () => {
+    set({ domainSpellings: await window.api.getDomainSpellings() });
+  },
+  saveDomainSpellings: async (inputs) => {
+    const { spellings, marketErrors } =
+      await window.api.setDomainSpellings(inputs);
+    set({ domainSpellings: spellings });
+    return marketErrors;
   },
   registrationLookups: {},
   loadRegistrationLookups: async (domainNames) => {
@@ -810,18 +1060,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     ]);
     set({ domainEvents, importedDomains });
   },
-  setDispositions: async (items, type, date) => {
-    set({
-      domainEvents: await window.api.setDispositions(items, type, date),
-    });
-  },
   markSold: async (items, date) => {
     set({ domainEvents: await window.api.markSold(items, date) });
     await get().loadPurchases();
   },
-  restoreOwned: async (domainNames) => {
-    set({ domainEvents: await window.api.restoreOwned(domainNames) });
-    await get().loadPurchases();
+  setSaleTransferred: async (id, transferred) => {
+    set({
+      domainEvents: await window.api.setSaleTransferred(id, transferred),
+    });
+  },
+  setDeparturesDropped: async (ids, dropped) => {
+    set({ domainEvents: await window.api.setDeparturesDropped(ids, dropped) });
   },
   setAlertsDismissed: async (ids, dismissed) => {
     set({ domainEvents: await window.api.setAlertsDismissed(ids, dismissed) });
@@ -837,6 +1086,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().loadFolders(),
       get().loadPricing(),
       get().loadListPrices(),
+      get().loadDomainSpellings(),
       get().loadImportedDomains(),
     ]);
   },
@@ -853,32 +1103,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     const mcpInfo = await window.api.getMcpInfo();
     set({ settings, mcpInfo });
   },
-  selected: new Set(),
-  toggleSelected: (key) =>
-    set((state) => {
-      const selected = new Set(state.selected);
-      if (selected.has(key)) selected.delete(key);
-      else selected.add(key);
-      return { selected };
-    }),
-  setSelectedMany: (keys, on) =>
-    set((state) => {
-      const selected = new Set(state.selected);
-      for (const k of keys) {
-        if (on) selected.add(k);
-        else selected.delete(k);
-      }
-      return { selected };
-    }),
-  clearSelection: () => set({ selected: new Set() }),
-
   bulk: null,
   startBulk: async (targets, op) => {
+    const observed = get().bulk;
     const job = await window.api.startBulk(targets, op);
     set((state) => {
-      const mutating = { ...state.mutating };
-      for (const t of targets) mutating[domainKey(t)] = true;
-      return { bulk: job, mutating };
+      const current = state.bulk;
+      if (acceptsBulkSnapshot(observed, current, job)) {
+        return applyBulkSnapshot(state, withKnownBulkTargets(job, targets));
+      }
+      // A newer snapshot from an older host may still need the start targets.
+      if (current?.id === job.id && !current.outstandingTargets) {
+        return applyBulkSnapshot(state, withKnownBulkTargets(current, targets));
+      }
+      return state;
     });
     return job;
   },
@@ -886,56 +1124,66 @@ export const useAppStore = create<AppState>((set, get) => ({
     const job = get().bulk;
     if (job && job.status === 'running') await window.api.cancelBulk(job.id);
   },
-  attachBulk: async () => {
+  attachBulk: async (live = false) => {
+    const observed = get().bulk;
     const job = await window.api.getBulkJob();
-    set((state) => {
-      // Rows a still-running job hasn't reached yet read as mutating.
-      if (!job || job.status !== 'running') return { bulk: job };
-      const mutating = { ...state.mutating };
-      const done = new Set(job.results.map((r) => domainKey(r.target)));
-      for (const d of state.portfolio) {
-        const key = domainKey(d);
-        if (!done.has(key)) mutating[key] = true;
-      }
-      return { bulk: job, mutating };
-    });
+    set((state) =>
+      acceptsBulkSnapshot(observed, state.bulk, job)
+        ? applyBulkSnapshot(state, job, live)
+        : state,
+    );
   },
-  applyBulkProgress: ({ jobId, result }) =>
+  applyBulkProgress: ({ jobId, done, result }) => {
+    let needsSnapshot = false;
     set((state) => {
-      const key = domainKey(result.target);
-      const mutating = { ...state.mutating };
-      delete mutating[key];
-      const next: Partial<AppState> = { mutating };
-      if (result.status === 'ok' && result.patch) {
-        const base =
-          state.enriched[key] ??
-          state.portfolio.find((d) => domainKey(d) === key);
-        if (base) {
-          next.enriched = {
-            ...state.enriched,
-            [key]: { ...base, ...result.patch },
-          };
-        }
+      const current = state.bulk;
+      if (current?.id === jobId && current.status !== 'running') return state;
+      if (current?.id !== jobId || done > current.results.length + 1) {
+        needsSnapshot = true;
+        return state;
       }
-      if (state.bulk && state.bulk.id === jobId) {
-        const counts = { ...state.bulk.counts };
-        counts[result.status] += 1;
-        next.bulk = {
-          ...state.bulk,
-          results: [...state.bulk.results, result],
-          counts,
-        };
+      if (done <= current.results.length) {
+        // Already recorded, maybe from a redacted snapshot: keep its counts
+        // and patch, but take an auth code this event carries.
+        const held = current.results[done - 1];
+        const merged = held && mergeResult(held, result);
+        if (!merged || merged === held) return state;
+        const results = [...current.results];
+        results[done - 1] = merged;
+        return { bulk: { ...current, results } };
       }
-      return next;
-    }),
+      const counts = { ...current.counts };
+      counts[result.status] = (counts[result.status] ?? 0) + 1;
+      return applyBulkSnapshot(state, {
+        ...current,
+        counts,
+        results: [...current.results, result],
+        outstandingTargets: undefined,
+      });
+    });
+    if (needsSnapshot && !bulkProgressRefresh) {
+      bulkProgressRefresh = get()
+        .attachBulk(true)
+        .catch(() => {
+          // A later progress or completion event can reconcile.
+        })
+        .finally(() => {
+          bulkProgressRefresh = undefined;
+        });
+    }
+  },
   applyBulkFinished: (job) =>
     set((state) => {
-      // Anything still marked from this job (cancelled before it ran) clears.
-      const mutating = { ...state.mutating };
-      for (const r of job.results) {
-        delete mutating[domainKey(r.target)];
-      }
-      return { bulk: job, mutating };
+      const current = state.bulk;
+      if (
+        current &&
+        current.id !== job.id &&
+        job.startedAt <= current.startedAt
+      )
+        return state;
+      return acceptsBulkSnapshot(current, current, job)
+        ? applyBulkSnapshot(state, job, true)
+        : state;
     }),
   rememberNameservers: async (nameservers) => {
     const key = (set: string[]) => [...set].sort().join('\n');

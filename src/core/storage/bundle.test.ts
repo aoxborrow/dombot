@@ -18,7 +18,6 @@ import { createFolder, getFolders } from '../services/folders';
 import { setStoredCredentials } from '../services/credentials';
 import { getRegistrarClient } from '../services/registrars';
 import { sealBundle } from '../../shared/bundle-seal';
-import { HIDDEN_FOLDER_ID } from '../../shared/ipc';
 import { bumpRevision, getRevisions } from '../revision';
 import { onCoreEvent } from '../events';
 
@@ -50,7 +49,7 @@ describe('buildBundle', () => {
     );
     expect(b.namespaces.meta).toBeUndefined();
     expect(b.namespaces.auth).toBeUndefined();
-    expect(b.version).toBe(9);
+    expect(b.version).toBe(10);
     expect(b.namespaces['registrar-credentials'].godaddy).toEqual({
       apiToken: 'k',
     });
@@ -200,19 +199,22 @@ describe('export → import', () => {
     });
     expect(getFolders()).toEqual({
       folders: [{ id: 'f1', name: 'Keep', description: '', color: 'red' }],
-      assignments: { 'a.com': 'f1', 'b.com': HIDDEN_FOLDER_ID },
+      // The built-in Hidden folder is gone: b.com has no folder.
+      assignments: { 'a.com': 'f1' },
     });
     for (const old of ['credentials', 'cache-portfolio', 'pricing-overrides'])
       expect(await store.list(old)).toEqual({});
   });
 
-  it('imports a v4 file (no history yet) and refuses one newer than v9', async () => {
+  it('imports a v4 file (no history yet) and refuses one newer than v10', async () => {
     await seed();
     const v4 = { ...buildBundle(APP), version: 4 };
     await importBundle(JSON.stringify(v4));
     expect(getFolders().folders.map((f) => f.name)).toEqual(['Keepers']);
-    expect(buildBundle(APP).version).toBe(9);
-    expect(() => parseBundle(JSON.stringify({ ...v4, version: 10 }))).toThrow(
+    expect(buildBundle(APP).version).toBe(10);
+    // The release before capitalization: its backups still import.
+    expect(parseBundle(JSON.stringify({ ...v4, version: 9 })).version).toBe(10);
+    expect(() => parseBundle(JSON.stringify({ ...v4, version: 11 }))).toThrow(
       /newer DomBot/,
     );
   });
@@ -242,21 +244,37 @@ describe('export → import', () => {
     });
   });
 
-  it("moves a v4 file's Archive folder assignments to Hidden", async () => {
-    const v4 = {
+  it('drops the built-in folders and the dropped and archived events', async () => {
+    const event = (id: string, type: string) => ({
+      id,
+      domain: 'a.com',
+      type,
+      source: 'user',
+      date: '2026-09-01',
+      createdAt: 1,
+      updatedAt: null,
+    });
+    const v8 = {
       ...buildBundle(APP),
-      version: 4,
+      version: 8,
       namespaces: {
         ...buildBundle(APP).namespaces,
-        'domain-folders': { 'a.com': '__archive__', 'b.com': 'f1' },
+        'domain-folders': {
+          'a.com': '__archive__',
+          'b.com': 'f1',
+          'c.com': '__hidden__',
+        },
+        'domain-events': {
+          E1: event('E1', 'removed'),
+          E2: event('E2', 'dropped'),
+          E3: event('E3', 'archived'),
+        },
       },
     };
-    await importBundle(JSON.stringify(v4));
+    await importBundle(JSON.stringify(v8));
     await flushWrites();
-    expect(await store.list('domain-folders')).toEqual({
-      'a.com': HIDDEN_FOLDER_ID,
-      'b.com': 'f1',
-    });
+    expect(await store.list('domain-folders')).toEqual({ 'b.com': 'f1' });
+    expect(Object.keys(await store.list('domain-events'))).toEqual(['E1']);
   });
 
   it('reads a v8 file from before the rename: manual-domains', async () => {

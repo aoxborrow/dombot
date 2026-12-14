@@ -1,13 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { CircleAlert, FileUp, Info, Pencil, Upload } from 'lucide-react';
 import {
-  CircleAlert,
-  EyeOff,
-  FileUp,
-  Info,
-  Pencil,
-  Upload,
-} from 'lucide-react';
+  registrars as builtInRegistrars,
+  type RegistrarName,
+} from '@aoxborrow/registrar-client';
 import { decodeText, toCsv } from '../../../shared/csv';
 import { domainsCsvTemplate } from '../../../shared/domain-csv';
 import { newEventId } from '../../../shared/domain-events';
@@ -144,7 +141,7 @@ const RESULT_STYLE: Record<ImportOutcome['result'] | 'error', string> = {
 const hasWarnings = (r: ReviewRow) =>
   r.result !== 'error' && r.problems.length > 0;
 
-const WARNING_STYLE = 'border-amber-500/40 text-amber-600 dark:text-amber-400';
+const WARNING_STYLE = 'border-amber-500/40 text-amber-500 dark:text-amber-400';
 
 /** Filter chips: the result's colors, outlined, and solid when chosen. */
 const CHIP_STYLE: Record<Filter, { outline: string; solid: string }> = {
@@ -453,6 +450,7 @@ export function ImportDomainsDialog({ onClose }: { onClose: () => void }) {
           store.loadFolders(),
           store.loadPricing(),
           store.loadListPrices(),
+          store.loadDomainSpellings(),
         ]).catch(() => {});
       }
       setBusy(false);
@@ -693,7 +691,6 @@ export function ImportDomainsDialog({ onClose }: { onClose: () => void }) {
                       ? hasWarnings(r)
                       : r.result === filter,
               )}
-              registrars={ctx.registrars}
               money={(amount, currency, whole) =>
                 // A 0 in the file clears the amount.
                 Number(amount) === 0
@@ -1033,9 +1030,9 @@ function TypedTab({
           Owned. You review every change before anything is saved.
         </p>
       </div>
-      <div className="grid gap-3 sm:grid-cols-[repeat(3,minmax(0,1fr))_auto]">
+      <div className="grid gap-3 sm:grid-cols-3">
         <div className="flex flex-col gap-2">
-          <Label htmlFor="import-bin-price">BIN price</Label>
+          <Label htmlFor="import-bin-price">BIN Price</Label>
           <p className="-mt-1 min-h-8 text-xs text-muted-foreground">
             {LIST_PRICE_HELP.amount}
           </p>
@@ -1043,13 +1040,14 @@ function TypedTab({
             whole
             id="import-bin-price"
             currency={fields.currency}
+            onCurrencyChange={(currency) => onChange({ currency })}
             placeholder={placeholder}
             value={fields.amount}
             onChange={(e) => onChange({ amount: e.target.value })}
           />
         </div>
         <div className="flex flex-col gap-2">
-          <Label htmlFor="import-min-offer">Minimum offer</Label>
+          <Label htmlFor="import-min-offer">Minimum Offer</Label>
           <p className="-mt-1 min-h-8 text-xs text-muted-foreground">
             {LIST_PRICE_HELP.minOffer}
           </p>
@@ -1063,7 +1061,7 @@ function TypedTab({
           />
         </div>
         <div className="flex flex-col gap-2">
-          <Label htmlFor="import-floor">Floor price</Label>
+          <Label htmlFor="import-floor">Floor Price</Label>
           <p className="-mt-1 min-h-8 text-xs text-muted-foreground">
             {LIST_PRICE_HELP.floor}
           </p>
@@ -1074,17 +1072,6 @@ function TypedTab({
             placeholder="Optional"
             value={fields.floor}
             onChange={(e) => onChange({ floor: e.target.value })}
-          />
-        </div>
-        <div className="flex flex-col gap-2">
-          <Label>Currency</Label>
-          <p className="-mt-1 min-h-8 text-xs text-muted-foreground">
-            For all three.
-          </p>
-          <CurrencyPicker
-            compact
-            value={fields.currency}
-            onChange={(currency) => onChange({ currency })}
           />
         </div>
       </div>
@@ -1292,13 +1279,11 @@ function MatchStep({
               <SelectItem value={NONE}>From the file</SelectItem>
               <SelectItem value="owned">Owned</SelectItem>
               <SelectItem value="sold">Sold</SelectItem>
-              <SelectItem value="dropped">Dropped</SelectItem>
-              <SelectItem value="archived">Archived</SelectItem>
             </SelectContent>
           </Select>
         </div>
         <div className="flex flex-col gap-1.5">
-          <Label className="text-xs">Purchase type</Label>
+          <Label className="text-xs">Purchase Type</Label>
           <Select
             value={setup.defaults.purchaseType ?? NONE}
             onValueChange={(v) =>
@@ -1371,11 +1356,8 @@ export function reviewRows(built: BuiltRows, plan: ImportPlan): ReviewRow[] {
 }
 
 const STATUS_LABEL: Record<NonNullable<ImportRow['status']>, string> = {
-  owned: 'Owned',
   sold: 'Sold',
-  dropped: 'Dropped',
-  archived: 'Archived',
-  removed: 'Removed',
+  ignored: 'From expiry',
 };
 
 /**
@@ -1489,7 +1471,7 @@ function NewFolders({ names }: { names: string[] }) {
       className={cn(
         'tabular-nums',
         names.length > 0 && 'font-medium text-foreground',
-        many && 'text-amber-600 dark:text-amber-400',
+        many && 'text-amber-500 dark:text-amber-400',
       )}
     >
       {names.length.toLocaleString('en-US')}
@@ -1511,7 +1493,7 @@ function NewFolders({ names }: { names: string[] }) {
           type="button"
           className={cn(
             'inline-flex items-center gap-1 whitespace-nowrap underline decoration-dotted underline-offset-4 hover:text-foreground',
-            many && 'text-amber-600 dark:text-amber-400',
+            many && 'text-amber-500 dark:text-amber-400',
           )}
         >
           {many && <CircleAlert className="size-3.5" aria-hidden />}
@@ -1547,7 +1529,6 @@ function NewFolders({ names }: { names: string[] }) {
  */
 function ReviewTable({
   rows,
-  registrars,
   folders,
   money,
   dim = false,
@@ -1555,7 +1536,6 @@ function ReviewTable({
   rows: ReviewRow[];
   /** Faded and inert while the import writes. */
   dim?: boolean;
-  registrars: ImportContext['registrars'];
   /** For each folder's color; a name that isn't one yet is created. */
   folders: Folder[];
   /** `whole` for prices, which have no cents. */
@@ -1568,10 +1548,8 @@ function ReviewTable({
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
 
-  /** The Folder filter's icon: the folder's color, Hidden's eye, gray if new. */
+  /** The Folder filter's icon: the folder's color, gray if new. */
   const folderIcon = (name: string) => {
-    if (name.toLowerCase() === 'hidden')
-      return <EyeOff className="size-3.5 shrink-0" aria-hidden />;
     const folder = folders.find(
       (f) => f.name.toLowerCase() === name.toLowerCase(),
     );
@@ -1587,8 +1565,12 @@ function ReviewTable({
       />
     );
   };
+  // Any built-in registrar, not only the user's: a cell names whichever it
+  // matched.
   const registrarName = (id: string) =>
-    registrars.find((r) => r.id === id)?.displayName ?? id;
+    Object.hasOwn(builtInRegistrars, id)
+      ? builtInRegistrars[id as RegistrarName].displayName
+      : id;
   const allColumns: ValueColumn[] = [
     {
       key: 'status',
@@ -1787,7 +1769,7 @@ function ReviewTable({
               'flex max-w-72 items-start gap-1.5 text-xs',
               r.result === 'error'
                 ? 'text-destructive'
-                : 'text-amber-600 dark:text-amber-400',
+                : 'text-amber-500 dark:text-amber-400',
             )}
             title={r.problems.join('\n')}
           >

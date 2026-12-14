@@ -13,9 +13,6 @@ import {
 } from './shared/ipc';
 
 const api: DombotApi = {
-  getSalesDetails: () => ipcRenderer.invoke(IpcChannels.getSalesDetails),
-  setSalesDetails: (id, details) =>
-    ipcRenderer.invoke(IpcChannels.setSalesDetails, id, details),
   ping: () => ipcRenderer.invoke(IpcChannels.ping),
   getAppInfo: () => ipcRenderer.invoke(IpcChannels.getAppInfo),
   getReleaseFeed: (force) =>
@@ -23,6 +20,7 @@ const api: DombotApi = {
   getUpdaterState: () => ipcRenderer.invoke(IpcChannels.getUpdaterState),
   downloadUpdate: () => ipcRenderer.invoke(IpcChannels.downloadUpdate),
   installUpdate: () => ipcRenderer.invoke(IpcChannels.installUpdate),
+  showLogFile: () => ipcRenderer.invoke(IpcChannels.showLogFile),
   openExternal: (url) => ipcRenderer.invoke(IpcChannels.openExternal, url),
   saveTextFile: (content, suggestedName) =>
     ipcRenderer.invoke(IpcChannels.saveTextFile, content, suggestedName),
@@ -32,18 +30,22 @@ const api: DombotApi = {
   clearAllCaches: () => ipcRenderer.invoke(IpcChannels.clearAllCaches),
   getPortfolioPricing: () =>
     ipcRenderer.invoke(IpcChannels.getPortfolioPricing),
+  getRegistrarRenewalQuote: (target) =>
+    ipcRenderer.invoke(IpcChannels.getRegistrarRenewalQuote, target),
+  getExchangeRates: () => ipcRenderer.invoke(IpcChannels.getExchangeRates),
   getManualPrices: () => ipcRenderer.invoke(IpcChannels.getManualPrices),
   setManualPrice: (domain, price) =>
     ipcRenderer.invoke(IpcChannels.setManualPrice, domain, price),
 
   // Registrars
-  getDomainDetail: (registrar, domainName, refresh, accountId) =>
+  getDomainDetail: (registrar, domainName, refresh, accountId, cacheOnly) =>
     ipcRenderer.invoke(
       IpcChannels.getDomainDetail,
       registrar,
       domainName,
       refresh,
       accountId,
+      cacheOnly,
     ),
   applyDomainOp: (target, op) =>
     ipcRenderer.invoke(IpcChannels.applyDomainOp, target, op),
@@ -51,6 +53,8 @@ const api: DombotApi = {
     ipcRenderer.invoke(IpcChannels.getUrlForwarding, target),
   getEmailForwarding: (target) =>
     ipcRenderer.invoke(IpcChannels.getEmailForwarding, target),
+  getTransferOut: (target) =>
+    ipcRenderer.invoke(IpcChannels.getTransferOut, target),
   startBulk: (targets, op) =>
     ipcRenderer.invoke(IpcChannels.startBulk, targets, op),
   cancelBulk: (jobId) => ipcRenderer.invoke(IpcChannels.cancelBulk, jobId),
@@ -141,6 +145,7 @@ const api: DombotApi = {
   createFolder: (input) => ipcRenderer.invoke(IpcChannels.createFolder, input),
   updateFolder: (id, patch) =>
     ipcRenderer.invoke(IpcChannels.updateFolder, id, patch),
+  reorderFolders: (ids) => ipcRenderer.invoke(IpcChannels.reorderFolders, ids),
   deleteFolder: (id) => ipcRenderer.invoke(IpcChannels.deleteFolder, id),
   assignFolder: (domainName, folderId) =>
     ipcRenderer.invoke(IpcChannels.assignFolder, domainName, folderId),
@@ -161,18 +166,71 @@ const api: DombotApi = {
   getImportedDomains: () => ipcRenderer.invoke(IpcChannels.getImportedDomains),
   updateImportedDomain: (domainName, fields) =>
     ipcRenderer.invoke(IpcChannels.updateImportedDomain, domainName, fields),
+  getDomainSpellings: () => ipcRenderer.invoke(IpcChannels.getDomainSpellings),
+  setDomainSpellings: (inputs) =>
+    ipcRenderer.invoke(IpcChannels.setDomainSpellings, inputs),
   getListPrices: () => ipcRenderer.invoke(IpcChannels.getListPrices),
   setListPrices: (inputs) =>
     ipcRenderer.invoke(IpcChannels.setListPrices, inputs),
+  getMarketCatalog: () => ipcRenderer.invoke(IpcChannels.getMarketCatalog),
+  listMarketAccounts: () => ipcRenderer.invoke(IpcChannels.listMarketAccounts),
+  connectMarketAccount: (...args) =>
+    ipcRenderer.invoke(IpcChannels.connectMarketAccount, ...args),
+  renameMarketAccount: (...args) =>
+    ipcRenderer.invoke(IpcChannels.renameMarketAccount, ...args),
+  linkMarketAccount: (...args) =>
+    ipcRenderer.invoke(IpcChannels.linkMarketAccount, ...args),
+  setMarketVerification: (...args) =>
+    ipcRenderer.invoke(IpcChannels.setMarketVerification, ...args),
+  setMarketAccountEnabled: (...args) =>
+    ipcRenderer.invoke(IpcChannels.setMarketAccountEnabled, ...args),
+  getMarketCredentials: (accountId) =>
+    ipcRenderer.invoke(IpcChannels.getMarketCredentials, accountId),
+  saveMarketCredentials: (...args) =>
+    ipcRenderer.invoke(IpcChannels.saveMarketCredentials, ...args),
+  removeMarketAccount: (accountId) =>
+    ipcRenderer.invoke(IpcChannels.removeMarketAccount, accountId),
+  syncMarketAccount: (accountId) =>
+    ipcRenderer.invoke(IpcChannels.syncMarketAccount, accountId),
+  getMarketListings: () => ipcRenderer.invoke(IpcChannels.getMarketListings),
+  getMarketSales: () => ipcRenderer.invoke(IpcChannels.getMarketSales),
+  getListingTrafficHistory: (names) =>
+    ipcRenderer.invoke(IpcChannels.getListingTrafficHistory, names),
+  getMarketTraffic: () => ipcRenderer.invoke(IpcChannels.getMarketTraffic),
+  writeMarketListings: (...args) =>
+    ipcRenderer.invoke(IpcChannels.writeMarketListings, ...args),
+  pushMarketPrices: (...args) =>
+    ipcRenderer.invoke(IpcChannels.pushMarketPrices, ...args),
+  startMarketBulk: (...args) =>
+    ipcRenderer.invoke(IpcChannels.startMarketBulk, ...args),
+  advanceMarketBulk: () => ipcRenderer.invoke(IpcChannels.advanceMarketBulk),
+  cancelMarketBulk: (jobId) =>
+    ipcRenderer.invoke(IpcChannels.cancelMarketBulk, jobId),
+  deleteMarketListings: (...args) =>
+    ipcRenderer.invoke(IpcChannels.deleteMarketListings, ...args),
+  relistMarketListings: (...args) =>
+    ipcRenderer.invoke(IpcChannels.relistMarketListings, ...args),
+  refreshMarketListings: (names) =>
+    ipcRenderer.invoke(IpcChannels.refreshMarketListings, names),
+  requestMarketVerification: (...args) =>
+    ipcRenderer.invoke(IpcChannels.requestMarketVerification, ...args),
+  setMarketSaleAuthCode: (...args) =>
+    ipcRenderer.invoke(IpcChannels.setMarketSaleAuthCode, ...args),
+  sendMarketSaleMessage: (...args) =>
+    ipcRenderer.invoke(IpcChannels.sendMarketSaleMessage, ...args),
+  getMarketListingDefaults: (...args) =>
+    ipcRenderer.invoke(IpcChannels.getMarketListingDefaults, ...args),
+  setMarketListingDefaults: (...args) =>
+    ipcRenderer.invoke(IpcChannels.setMarketListingDefaults, ...args),
   getDomainEvents: () => ipcRenderer.invoke(IpcChannels.getDomainEvents),
-  setDispositions: (items, type, date) =>
-    ipcRenderer.invoke(IpcChannels.setDispositions, items, type, date),
   markSold: (items, date) =>
     ipcRenderer.invoke(IpcChannels.markSold, items, date),
-  restoreOwned: (domainNames) =>
-    ipcRenderer.invoke(IpcChannels.restoreOwned, domainNames),
   setAlertsDismissed: (ids, dismissed) =>
     ipcRenderer.invoke(IpcChannels.setAlertsDismissed, ids, dismissed),
+  setDeparturesDropped: (ids, dropped) =>
+    ipcRenderer.invoke(IpcChannels.setDeparturesDropped, ids, dropped),
+  setSaleTransferred: (id, transferred) =>
+    ipcRenderer.invoke(IpcChannels.setSaleTransferred, id, transferred),
   deleteUserEvent: (id) => ipcRenderer.invoke(IpcChannels.deleteUserEvent, id),
   deleteDomains: (domainNames) =>
     ipcRenderer.invoke(IpcChannels.deleteDomains, domainNames),

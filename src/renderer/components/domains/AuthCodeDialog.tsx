@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Copy, Eye, EyeOff, Lock } from 'lucide-react';
+import { Copy, Eye, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Domain } from '../../../shared/ipc';
 import { useAppStore } from '../../store/app';
 import { reportOpResult, targetOf } from '../../lib/domain-ops';
+import { InlineWarning } from '../InlineWarning';
 import {
   friendlyError,
   isApiUnsupportedMessage,
@@ -17,6 +18,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { DomainName } from './DomainName';
+import { spelled } from '../../lib/spelling';
 
 /**
  * Fetches and shows a domain's authorization (EPP / transfer) code. The code
@@ -61,7 +64,7 @@ export function AuthCodeDialog({
     if (!code) return;
     try {
       await navigator.clipboard.writeText(code);
-      toast.success(`Auth code for ${domain.domainName} copied`);
+      toast.success(`Auth code for ${spelled(domain.domainName)} copied`);
     } catch {
       toast.error('Couldn’t copy to the clipboard');
     }
@@ -80,7 +83,7 @@ export function AuthCodeDialog({
           <DialogDescription>
             The authorization (EPP) code for{' '}
             <span className="font-mono text-foreground">
-              {domain.domainName}
+              <DomainName name={domain.domainName} />
             </span>
             . A gaining registrar needs it to transfer the domain away — treat
             it as a secret.
@@ -137,11 +140,10 @@ export function AuthCodeDialog({
             </div>
           )}
           {domain.locked && (
-            <p className="inline-flex items-start gap-1.5 text-xs text-muted-foreground">
-              <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <InlineWarning>
               This domain is locked. A transfer won’t go through until it’s
-              unlocked (the Locked column).
-            </p>
+              unlocked (Transfer lock in its row menu, or the Locked column).
+            </InlineWarning>
           )}
         </div>
 

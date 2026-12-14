@@ -32,6 +32,19 @@ browser on an invented portfolio, no install and no account.
   and breakdowns by registrar and TLD. Prices come from registrar quotes where
   available and a base per-TLD price database otherwise, and you can enter a
   price by hand for anything still unpriced.
+- **Marketplaces.** Connect Afternic, Sedo and Atom accounts to see each
+  name's listing, price, and 12-month views, leads and searches in the table,
+  and list or delist names at your DomBot prices from the row menu or in bulk.
+  Completed sales are recorded in each name's history. See
+  [Connecting marketplaces](#connecting-marketplaces).
+- **Sales.** Every sale in one place: what the markets report, and the private
+  and imported sales you record, with fees, net, holding period and profit
+  where what you paid is known. Filter by date, market, TLD or registrar and
+  the totals above follow, in your preferred currency (a sale in another is
+  converted at its month's average exchange rate); export to CSV. A
+  sale waiting on the auth code unlocks the name and sends the code from the
+  registrar in two clicks, and where the registrar holds the buyer's
+  transfer for you to answer (Dynadot), one more approves it.
 - **Export.** One click exports the current (filtered, sorted) view to a
   spreadsheet-friendly CSV.
 - **Instant, offline-friendly launch.** The whole portfolio is cached on disk
@@ -45,7 +58,8 @@ browser on an invented portfolio, no install and no account.
 ## Configuring registrars
 
 DomBot currently supports **GoDaddy, Cloudflare, Dynadot, NameSilo, Spaceship,
-Namecheap, Porkbun, Gandi, and NameBright**, with more on the way.
+Namecheap, Porkbun, Gandi, NameBright, Name.com, 101domain, Unstoppable, and
+Namefi**, with more on the way.
 
 Add each registrar in **Settings → Registrars** with an API key from that
 provider's account — DomBot shows where to find each one. Credentials are stored
@@ -57,6 +71,16 @@ After saving a registrar’s first account, use **Add another account** inside i
 card to connect more. An account selector appears only for registrars with multiple
 accounts; single-account registrars keep the original flow. See
 [multiple registrar accounts](docs/multi-account.md) for migration and MCP selection.
+
+## Connecting marketplaces
+
+DomBot supports **Afternic, Sedo, and Atom**. Add an account in
+**Settings → Markets**; each market's card says which keys it needs and where to
+get them (Sedo's partner ID and sign key come from applying to Sedo, and Atom's
+API access is a beta for sellers with 500+ listings). Market keys are stored
+encrypted like registrar keys and are sent only to that market's API. How the
+markets map into one model, and what each API can and can't do, is in
+[docs/markets.md](docs/markets.md).
 
 ## Connecting an AI agent
 
@@ -106,6 +130,18 @@ click. Linux packages, and copies run from somewhere other than an installed
 location, get a download link instead. Self-hosted instances link to
 [how to update your setup](docs/self-hosting.md).
 
+## Reporting a problem
+
+The desktop app keeps an error log: its warnings and errors, such as a failed
+sync and what the registrar or marketplace said. Open it with **Help → Show
+Error Log** (macOS) or **Settings → About → Show in Finder / Explorer**.
+It lives at `~/Library/Logs/DomBot/main.log` on macOS and
+`%APPDATA%\DomBot\logs\main.log` on Windows, and rolls over to `main.old.log`
+at 2 MB. Every line is scrubbed before it's written: saved keys, passwords and
+proxy credentials become `[redacted]`, and URLs lose their query strings. Domain
+names can appear. Paste the last 100 or so lines into your bug report. Nothing
+is sent anywhere unless you send it.
+
 ## Self-hosting in the browser
 
 The same app runs as a private web app on your own Cloudflare account — a
@@ -120,8 +156,8 @@ recommended. Both, plus the CLI and putting it behind Cloudflare Access, are in
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/aoxborrow/dombot)
 
-Moving from the desktop app: **Settings → Sync → Export data**, then import
-the file on your instance.
+Moving from the desktop app: **Settings → Import/Export → Export data**, then
+restore the file on your instance.
 
 ---
 
@@ -144,6 +180,7 @@ the repo, `npm install`, and `npm start` to run the app with hot reload.
 | `npm run lint`       | Lint `.ts`/`.tsx` files                            |
 | `npm run format`     | Format the codebase with Prettier                  |
 | `npm run typecheck`  | Type-check without emitting                        |
+| `npm run test:live`  | Live tests against real accounts (keys in `.env`)  |
 | `npm run site:build` | Minify the landing page (`site/src` → `site/dist`) |
 | `npm run web:dev`    | Run the self-hosted web app locally (wrangler dev) |
 | `npm run web:deploy` | Build and deploy the web app to Cloudflare         |
@@ -199,15 +236,14 @@ third _adapter_ over the same `services/` core the UI uses — see
     what you paid, sold for, noted, and are asking, and the estimated renewal
     price) plus sync health (`total`, `stale`, and
     per-registrar `errors`). Like the Domains page it covers the names you own
-    by default; `ownership` switches to Archive (sold, dropped, archived, or
-    gone from your accounts) or both, and each row says which, and whether
-    it's Hidden. With no filters it returns every name you own (paged), so it
+    by default; `ownership` switches to Archive (names you no longer have:
+    sold, deleted, expired, or removed) or both, and each row says which, and
+    whether an owned name is expiring or sold awaiting transfer. With no filters it returns every name you own (paged), so it
     doubles as a plain list. It's a pure cache read (no registrar calls);
     `portfolio_sync` runs the live cross-registrar pass that refreshes the
     cache, returning a per-registrar summary. An agent syncs once (or when
     `portfolio_query` reports `stale`/empty), then reads cheaply.
-  - _Folders:_ `folder_list` (with domain counts, including the built-in
-    Hidden folder), `folder_create`, `folder_rename`, `folder_delete` (its
+  - _Folders:_ `folder_list` (with domain counts), `folder_create`, `folder_rename`, `folder_order_set`, `folder_delete` (its
     domains go back to no folder), and `domain_set_folder` (by folder name or
     id, or `null` to clear). They write the same folder store as the app, so
     an open window updates live.
@@ -215,9 +251,9 @@ third _adapter_ over the same `services/` core the UI uses — see
     alert status), `portfolio_alerts` (what the bell shows) and
     `portfolio_alert_dismiss`.
   - _Money, notes and ownership:_ `domain_purchase_set`, `domain_sale_set`,
-    `domain_note_set`, `domain_asking_price_set`, `domain_renewal_price_set`
-    (your own yearly price, overriding the estimate), and
-    `domain_ownership_set` (Dropped, Archived, or back to Owned). Each can
+    `domain_sale_transferred_set`, `domain_note_set`, `domain_asking_price_set`, `domain_renewal_price_set`
+    (your own yearly price, overriding the estimate). To let a name go, an
+    agent turns its auto-renew off with `domain_set_autorenew`. Each can
     answer an open alert with `resolves` where it fits. DomBot-local, no
     registrar calls; history they write is marked **Agent** in Activity.
   - _Registrar accounts:_ `registrar_set_enabled`.
@@ -230,7 +266,8 @@ third _adapter_ over the same `services/` core the UI uses — see
     distinct from `registrar_pricing`). `domain_get` and
     `domain_nameservers_get` serve from the detail cache when fresh, fetch live
     and write through otherwise, and take `refresh` to force a live fetch.
-  - _Writes (non-money):_ `domain_nameservers_set`, `domain_dns_set`,
+  - _Writes (non-money):_ `domain_nameservers_set`,
+    `domain_nameservers_reset` (back to the registrar's default), `domain_dns_set`,
     `domain_contacts_set`, `domain_email_forwarding_set`,
     `domain_url_forwarding_set`, `domain_set_autorenew`, `domain_set_lock`,
     `domain_set_privacy`. Forwarding (email alias and URL redirect) is

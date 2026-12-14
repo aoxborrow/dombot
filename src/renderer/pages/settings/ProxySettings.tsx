@@ -8,12 +8,12 @@ import type {
 } from '../../../shared/ipc';
 import { accountTitle } from '../../../shared/account-label';
 import { isPublicIpv4, parseProxy } from '../../../shared/proxy';
-import { RegistrarLogo } from '../../components/RegistrarLogo';
+import { MarketLogo, RegistrarLogo } from '../../components/RegistrarLogo';
 import { isDemo, isWeb } from '../../lib/platform';
 import { Button } from '@/components/ui/button';
 import { FieldGroup } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { SettingsCard, SettingsField } from './SettingsCard';
+import { SETTINGS_LINK, SettingsCard, SettingsField } from './SettingsCard';
 
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -53,6 +53,7 @@ export default function ProxySettings() {
   const locked = busy !== null || settings === null;
   const saved = settings?.proxy ?? null;
   const users = settings?.users ?? [];
+  const marketUsers = settings?.marketUsers ?? [];
   const filled = Boolean(url.trim() && egressIp.trim());
   const dirty =
     url.trim() !== (saved?.url ?? '') ||
@@ -198,7 +199,7 @@ export default function ProxySettings() {
               </p>
             </SettingsField>
             <SettingsField
-              label="Proxy IPv4 address"
+              label="Proxy IPv4 Address"
               htmlFor="proxy-egress-ip"
               description={
                 <>
@@ -229,7 +230,7 @@ export default function ProxySettings() {
             <p className="mt-4 text-sm text-muted-foreground">
               On a self-hosted instance, proxy connections use{' '}
               <a
-                className="underline"
+                className={SETTINGS_LINK}
                 href="https://github.com/latentharbor/tunnelfetch#readme"
                 target="_blank"
                 rel="noreferrer"
@@ -263,7 +264,7 @@ export default function ProxySettings() {
               className={
                 test.matches
                   ? 'mt-3 flex items-start gap-1.5 text-sm text-brand'
-                  : 'mt-3 flex items-start gap-1.5 text-sm text-amber-600 dark:text-amber-400'
+                  : 'mt-3 flex items-start gap-1.5 text-sm text-amber-500 dark:text-amber-400'
               }
             >
               {test.matches ? (
@@ -288,11 +289,10 @@ export default function ProxySettings() {
 
       {saved && (
         <SettingsCard title="Used by">
-          {users.length === 0 ? (
+          {users.length + marketUsers.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No accounts use the proxy yet. Turn on{' '}
-              <strong>Use fixed IP proxy</strong> in an account under
-              Registrars.
+              No accounts use the proxy yet. Turn it on for an account under
+              Registrars or Markets.
             </p>
           ) : (
             <ul className="-my-1 flex flex-col divide-y divide-border/60">
@@ -313,6 +313,19 @@ export default function ProxySettings() {
                       user.hasSiblings,
                     )}
                   </span>
+                </li>
+              ))}
+              {marketUsers.map((user) => (
+                <li
+                  key={user.accountId}
+                  className="flex items-center gap-3 py-2.5"
+                >
+                  <MarketLogo
+                    market={user.market}
+                    label={user.label}
+                    className="size-6"
+                  />
+                  <span className="min-w-0 truncate text-sm">{user.label}</span>
                 </li>
               ))}
             </ul>

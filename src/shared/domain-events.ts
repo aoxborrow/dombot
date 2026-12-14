@@ -14,13 +14,13 @@ export const DomainEventType = {
   Registered: 'registered', // hand-registered as a new name
   Purchased: 'purchased', // bought from someone (aftermarket, private)
   Sold: 'sold',
-  Dropped: 'dropped', // you let it go; or the lookup found it gone
-  Archived: 'archived', // no longer yours, reason unspecified
   Renewed: 'renewed',
   // Something sync saw.
   Added: 'added', // the name appeared in an account
   Removed: 'removed', // the name is gone from an account
   Moved: 'moved', // gone from one of your accounts, appeared in another
+  // A setting changed (auto-renew, privacy, nameservers…): never an alert.
+  Changed: 'changed',
 } as const;
 export type DomainEventType =
   (typeof DomainEventType)[keyof typeof DomainEventType];
@@ -29,8 +29,9 @@ export const DomainEventSource = {
   User: 'user',
   Sync: 'sync',
   Import: 'import',
-  Lookup: 'lookup', // the registration check (the automatic drop only)
+  Lookup: 'lookup', // the registration check (none written today)
   Agent: 'agent', // an MCP client, on your behalf
+  Bulk: 'bulk', // a bulk job you started
 } as const;
 export type DomainEventSource =
   (typeof DomainEventSource)[keyof typeof DomainEventSource];
@@ -51,6 +52,34 @@ export function isDomainEventSource(
 ): value is DomainEventSource {
   return typeof value === 'string' && EVENT_SOURCES.has(value);
 }
+
+/**
+ * What a `changed` event changed. The values match the `DomainOp` kinds that
+ * write them; DNS and contacts are MCP-only writes.
+ */
+export const DomainSetting = {
+  AutoRenew: 'autoRenew',
+  Privacy: 'privacy',
+  Lock: 'lock',
+  Nameservers: 'nameservers',
+  UrlForwarding: 'urlForwarding',
+  EmailForwarding: 'emailForwarding',
+  Dns: 'dns',
+  Contacts: 'contacts',
+} as const;
+export type DomainSetting = (typeof DomainSetting)[keyof typeof DomainSetting];
+
+const SETTINGS = new Set<string>(Object.values(DomainSetting));
+
+export function isDomainSetting(value: unknown): value is DomainSetting {
+  return typeof value === 'string' && SETTINGS.has(value);
+}
+
+/**
+ * A setting's value in a `changed` event: on or off, or a list (nameservers,
+ * forwarding rules, DNS records, contact roles) as short readable lines.
+ */
+export type SettingValue = boolean | string[];
 
 /** Types that start a holding: what you paid shows against these. */
 export const ACQUISITION_TYPES: ReadonlySet<DomainEventType> = new Set([
@@ -80,14 +109,44 @@ export interface DomainEvent {
   /** Canonical decimal ("19.99", "1500"); set together with `currency`. */
   amount?: string | null;
   currency?: CurrencyCode | null;
+  /**
+   * sold: what the sale cost you (commission, escrow, broker), in
+   * `currency`. Absent or null is unknown; "0" means none.
+   */
+  fees?: string | null;
   /** registered, purchased, renewed: the term in years. */
   years?: number | null;
+  /**
+   * removed: the expiry sync last saw, when it had passed by the day the name
+   * left. That removal is a lapse (Archive's Expired), not one to review.
+   */
+  expires?: string;
   /** The id of the sync event this user event resolves. */
   resolves?: string;
   /** A sync alert acknowledged with no action. */
   dismissed?: boolean;
+  /**
+   * removed: you marked it dropped: it left and no money came back (let go
+   * early, or moved somewhere DomBot doesn't sync). Counts as dismissed.
+   */
+  dropped?: boolean;
+  /** sold: you marked the name handed over, though an account of yours
+   * still shows it (the buyer took it at the same registrar, say). */
+  transferred?: boolean;
   /** The import that wrote it, if one did (docs/domain-import-export.md). */
   importId?: string;
+  /**
+   * The market sale it records, as its `market-sales` key (docs/markets.md):
+   * set on a `sold` event a market sync wrote or linked, so a later sync
+   * never records the same sale twice.
+   */
+  marketSale?: string;
+  /** changed: which setting. */
+  setting?: DomainSetting;
+  /** changed: the value before, when DomBot knew it. */
+  before?: SettingValue;
+  /** changed: the value after. */
+  after?: SettingValue;
 }
 
 /** A note on a name, or on one of its events. Stored in `domain-notes`. */

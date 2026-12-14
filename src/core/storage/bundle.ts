@@ -1,7 +1,3 @@
-import {
-  SALES_DETAILS_NAMESPACE,
-  cleanSalesDetails,
-} from '../services/sales-details-store';
 import { validateAccountRecords } from '../services/accounts';
 import {
   broadcastApprovalsChanged,
@@ -17,7 +13,8 @@ import { migrateLegacyProxies } from '../services/proxies';
 import { sanitizeBundleDiagnostics } from './sanitize-diagnostics';
 import {
   LEGACY_IMPORTED_NAMESPACE,
-  hiddenFolderAssignments,
+  withoutBuiltInFolders,
+  withoutLegacyEvents,
   upgradeLegacyNamespaces,
 } from './migrations';
 import {
@@ -29,6 +26,10 @@ import {
 } from '../services/domain-events';
 import { CREDENTIALS_NAMESPACE, RENEWAL_PRICES_NAMESPACE } from './names';
 import { LIST_PRICES_NAMESPACE, cleanListPrice } from '../services/list-prices';
+import {
+  SPELLINGS_NAMESPACE,
+  cleanDomainSpelling,
+} from '../services/domain-spellings';
 import { cleanRenewalPrice } from '../services/pricing';
 import {
   IMPORTED_DOMAINS_NAMESPACE,
@@ -62,12 +63,15 @@ export const BUNDLE_FORMAT = 'dombot-data';
 // become `{ amount, currency }`); an older build would read them as no price.
 // v8 adds `imported-domains` (`manual-domains` in builds from main before
 // the rename, which import maps across).
-// v9 adds reviewed financial details per sale.
-export const BUNDLE_VERSION = 9;
+// v9 adds the market namespaces (docs/markets.md): `market-accounts`,
+// `market-credentials`, `market-last-sync`, `market-sales`, `market-stats`,
+// `market-domain-stats`, `market-search-snapshots`.
+// v10 adds `domain-spellings`, your capitalization of names.
+export const BUNDLE_VERSION = 10;
 
 export interface DataBundle {
   format: typeof BUNDLE_FORMAT;
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | typeof BUNDLE_VERSION;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | typeof BUNDLE_VERSION;
   exportedAt: string;
   /** Which DomBot wrote it (informational). */
   app: { version: string; platform: string };
@@ -110,7 +114,7 @@ export function parseBundle(text: string): DataBundle {
     throw new BundleError('Not a DomBot data file.');
   }
   if (
-    ![1, 2, 3, 4, 5, 6, 7, 8, BUNDLE_VERSION].includes(head.version as number)
+    ![1, 2, 3, 4, 5, 6, 7, 8, 9, BUNDLE_VERSION].includes(head.version as number)
   ) {
     throw new BundleError(
       `This file was made by a newer DomBot (format v${String(head.version)}). Update and try again.`,
@@ -135,12 +139,15 @@ export function parseBundle(text: string): DataBundle {
   if ((head.version as number) < 4) {
     head.namespaces = upgradeLegacyNamespaces(head.namespaces);
   }
-  // v4's Archive folder is v5's Hidden folder (migration 2).
+  // The built-in Archive and Hidden folders, and the `dropped` and
+  // `archived` events, are gone (storage migration 5): any file can hold them.
   const folderAssignments = head.namespaces['domain-folders'];
-  if ((head.version as number) < 5 && folderAssignments) {
+  if (folderAssignments)
     head.namespaces['domain-folders'] =
-      hiddenFolderAssignments(folderAssignments);
-  }
+      withoutBuiltInFolders(folderAssignments);
+  const legacyEvents = head.namespaces[EVENTS_NAMESPACE];
+  if (legacyEvents)
+    head.namespaces[EVENTS_NAMESPACE] = withoutLegacyEvents(legacyEvents);
   // A v8 file from main before the rename has `manual-domains` (migration 4).
   const legacyImported = head.namespaces[LEGACY_IMPORTED_NAMESPACE];
   if (legacyImported) {
@@ -189,19 +196,19 @@ export function parseBundle(text: string): DataBundle {
       imported,
       cleanImportedDomain,
     );
-  const saleDetails = head.namespaces[SALES_DETAILS_NAMESPACE];
-  if (saleDetails)
-    head.namespaces[SALES_DETAILS_NAMESPACE] = cleanEntries(
-      SALES_DETAILS_NAMESPACE,
-      saleDetails,
-      cleanSalesDetails,
-    );
   const listPrices = head.namespaces[LIST_PRICES_NAMESPACE];
   if (listPrices)
     head.namespaces[LIST_PRICES_NAMESPACE] = cleanEntries(
       LIST_PRICES_NAMESPACE,
       listPrices,
       cleanListPrice,
+    );
+  const spellings = head.namespaces[SPELLINGS_NAMESPACE];
+  if (spellings)
+    head.namespaces[SPELLINGS_NAMESPACE] = cleanEntries(
+      SPELLINGS_NAMESPACE,
+      spellings,
+      cleanDomainSpelling,
     );
   // Validate every proxy profile, and every account's pointer to one, so an
   // import can't smuggle in a private/reserved-IP or otherwise malformed proxy

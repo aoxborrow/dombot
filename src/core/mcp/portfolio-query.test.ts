@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  HIDDEN_FOLDER_ID,
   STALE_AFTER_MS,
   type Domain,
+  type RegistrarMeta,
 } from '../../shared/ipc';
 import { importedRow } from '../../shared/imported-domains';
-import { archiveRows, type Ownership } from '../../shared/ownership';
+import { archiveRows, ownershipByDomain } from '../../shared/ownership';
+import type { DomainEvent } from '../../shared/domain-events';
 import {
   DEFAULT_LIMIT,
   isStaleAt,
   queryPortfolio,
+  staleAccounts,
   type FolderRef,
   type QueryArgs,
   type QueryMeta,
@@ -88,6 +90,15 @@ describe('filters', () => {
     expect(row.privacy).toBeNull();
   });
 
+  it("lock is null, and never matches, where the registrar doesn't report it", () => {
+    const mixed = [
+      domain({ domainName: 'a.com', locked: false }),
+      domain({ domainName: 'd.xyz', registrar: 'namefi', locked: false }),
+    ];
+    expect(names(mixed, { locked: false })).toEqual(['a.com']);
+    expect(run(mixed, { nameContains: 'd.xyz' }).rows[0].locked).toBeNull();
+  });
+
   it('tld normalizes com and .com to the same suffix', () => {
     for (const tld of ['com', '.com']) {
       expect(names(domains, { tld }).sort()).toEqual(['a.com', 'c.com']);
@@ -164,10 +175,7 @@ describe('folder resolution', () => {
     domain({ domainName: 'b.com', registrar: 'dynadot' }),
     domain({ domainName: 'h.com', registrar: 'dynadot' }),
   ];
-  const assignments = {
-    'a.com': 'f1',
-    'h.com': HIDDEN_FOLDER_ID,
-  };
+  const assignments = { 'a.com': 'f1' };
 
   it('matches by folder id', () =>
     expect(names(domains, { folder: 'f1' }, folders, assignments)).toEqual([
@@ -179,24 +187,14 @@ describe('folder resolution', () => {
       ['a.com'],
     ));
 
-  it('matches Hidden by keyword and by id', () => {
-    expect(names(domains, { folder: 'Hidden' }, folders, assignments)).toEqual([
-      'h.com',
-    ]);
-    expect(
-      names(domains, { folder: HIDDEN_FOLDER_ID }, folders, assignments),
-    ).toEqual(['h.com']);
-  });
-
   it('an unknown folder name returns zero rows', () =>
     expect(names(domains, { folder: 'Nope' }, folders, assignments)).toEqual(
       [],
     ));
 
-  it('resolves the folder name onto the row (incl. Hidden)', () => {
+  it('resolves the folder name onto the row', () => {
     const rows = run(domains, {}, folders, assignments).rows;
     expect(rows.find((r) => r.domainName === 'a.com')!.folder).toBe('Clients');
-    expect(rows.find((r) => r.domainName === 'h.com')!.folder).toBe('Hidden');
     expect(rows.find((r) => r.domainName === 'b.com')!.folder).toBeNull();
   });
 });
@@ -295,6 +293,19 @@ describe('meta and edge cases', () => {
     expect(stale.stale).toBe(true);
   });
 
+  it('reports stale when one account is old though another just synced', () => {
+    const old = { registrar: 'dynadot', lastSyncedAt: NOW - STALE_AFTER_MS };
+    const res = queryPortfolio(
+      [],
+      [],
+      {},
+      { ...META, staleAccounts: [old] },
+      {},
+    );
+    expect(res.stale).toBe(true);
+    expect(res.staleAccounts).toEqual([old]);
+  });
+
   it('handles an empty portfolio', () => {
     const res = run([], {});
     expect(res.total).toBe(0);
@@ -303,51 +314,58 @@ describe('meta and edge cases', () => {
 });
 
 describe('ownership', () => {
-  const sold: Ownership = {
-    archived: true,
-    label: 'sold',
-    event: null,
-    lastAccountId: 'dynadot',
-  };
-  const ownership = new Map<string, Ownership>([
-    ['escrow.com', sold],
-    ['gone.com', { ...sold, label: 'dropped', lastAccountId: 'old-account' }],
+  const at = (id: string, patch: Partial<DomainEvent>): DomainEvent => ({
+    id,
+    domain: 'a.com',
+    type: 'sold',
+    source: 'user',
+    date: '2026-09-01',
+    createdAt: 1,
+    updatedAt: null,
+    ...patch,
+  });
+  const ownership = ownershipByDomain([
+    at('E1', { domain: 'escrow.com', accountId: 'dynadot' }),
+    at('E2', { domain: 'gone.com', type: 'removed', accountId: 'old-account' }),
+    at('E3', {
+      domain: 'lapsed.com',
+      type: 'removed',
+      source: 'sync',
+      date: '2026-09-20',
+      expires: '2026-09-01',
+      accountId: 'dynadot',
+    }),
   ]);
+  const soon = new Date(NOW + 10 * 86_400_000);
   const live = [
     domain({ domainName: 'kept.com', autoRenew: true }),
-    domain({ domainName: 'hidden.com' }),
+    domain({ domainName: 'letgo.com', autoRenew: false, expirationDate: soon }),
     domain({ domainName: 'escrow.com', autoRenew: true }),
   ];
   // gone.com's last account was removed, so its Archive row has no registrar.
   const domains = [...live, ...archiveRows(ownership, live, null)];
-  const assignments = { 'hidden.com': HIDDEN_FOLDER_ID };
   const query = (args: QueryArgs) =>
-    queryPortfolio(domains, [], assignments, META, args, ownership);
+    queryPortfolio(domains, [], {}, META, args, ownership);
 
-  it('covers Owned by default, Hidden names included', () => {
+  it('keeps every name an account holds in Owned, with its derived states', () => {
     const res = query({ sort: 'domainName' });
-    expect(res.rows.map((r) => [r.domainName, r.hidden])).toEqual([
-      ['hidden.com', true],
-      ['kept.com', false],
+    expect(
+      res.rows.map((r) => [r.domainName, r.expiring, r.salePending]),
+    ).toEqual([
+      ['escrow.com', false, true],
+      ['kept.com', false, false],
+      ['letgo.com', true, false],
     ]);
     expect(res.rows.every((r) => r.ownership === 'owned')).toBe(true);
   });
 
-  it('covers Archive, held or not', () => {
+  it('covers Archive: names no account holds, and why', () => {
     const res = query({ ownership: 'archive', sort: 'domainName' });
     expect(res.rows).toMatchObject([
       {
-        domainName: 'escrow.com',
-        ownership: 'archive',
-        archiveLabel: 'sold',
-        inAccount: true,
-        registrar: 'dynadot',
-        autoRenew: true,
-      },
-      {
         domainName: 'gone.com',
         ownership: 'archive',
-        archiveLabel: 'dropped',
+        archiveLabel: 'removed',
         inAccount: false,
         registrar: null,
         accountId: 'old-account',
@@ -356,16 +374,27 @@ describe('ownership', () => {
         locked: null,
         privacy: null,
       },
+      { domainName: 'lapsed.com', archiveLabel: 'expired' },
     ]);
-    expect(query({ ownership: 'all' }).total).toBe(4);
+    expect(query({ ownership: 'all' }).total).toBe(5);
+    // The lookup's "not registered" makes a departure Deleted.
+    const deleted = queryPortfolio(
+      domains,
+      [],
+      {},
+      META,
+      { ownership: 'archive', nameContains: 'gone' },
+      ownership,
+      { registered: new Map([['gone.com', false]]) },
+    );
+    expect(deleted.rows[0].archiveLabel).toBe('deleted');
   });
 
   it('never matches a setting filter on a name no account reports', () => {
     const names = (args: QueryArgs) =>
       query({ ownership: 'archive', ...args }).rows.map((r) => r.domainName);
     expect(names({ autoRenew: false })).toEqual([]);
-    expect(names({ locked: false })).toEqual(['escrow.com']);
-    expect(names({ privacy: false })).toEqual(['escrow.com']);
+    expect(names({ locked: false })).toEqual([]);
   });
 });
 
@@ -526,5 +555,123 @@ describe('money, notes and prices on rows', () => {
       query({ sort: 'renewalPrice', ...args }).rows.map((r) => r.domainName);
     expect(order({})).toEqual(['a.com', 'b.com', 'c.com']);
     expect(order({ order: 'desc' })).toEqual(['b.com', 'a.com', 'c.com']);
+  });
+});
+
+describe('staleAccounts', () => {
+  const account = (
+    name: string,
+    sync: Partial<RegistrarMeta['sync']>,
+    extra: Partial<RegistrarMeta> = {},
+  ) =>
+    ({
+      name,
+      accountId: name,
+      configured: true,
+      enabled: true,
+      sync: { lastSyncedAt: NOW, lastError: null, ...sync },
+      ...extra,
+    }) as RegistrarMeta;
+
+  it('lists active accounts that are old or never synced', () => {
+    const res = staleAccounts([
+      account('namebright', {}),
+      account('dynadot', { lastSyncedAt: NOW - STALE_AFTER_MS }),
+      account('godaddy', { lastSyncedAt: null }),
+    ]);
+    expect(res.map((a) => a.registrar)).toEqual(['dynadot', 'godaddy']);
+  });
+
+  it('skips failed, disabled and unconfigured accounts', () => {
+    const old = NOW - STALE_AFTER_MS;
+    expect(
+      staleAccounts([
+        account('dynadot', { lastSyncedAt: old, lastError: 'boom' }),
+        account('gandi', { lastSyncedAt: old }, { enabled: false }),
+        account('porkbun', { lastSyncedAt: old }, { configured: false }),
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe('listedOn / notListedOn', () => {
+  const domains = [
+    domain({ domainName: 'listed.com' }),
+    domain({ domainName: 'other.com' }),
+  ];
+  const extras = {
+    listedMarkets: new Map([['listed.com', new Set(['afternic'])]]),
+  };
+  const query = (args: QueryArgs) =>
+    queryPortfolio(domains, [], {}, META, args, new Map(), extras).rows.map(
+      (r) => r.domainName,
+    );
+
+  it('keeps names listed, or not listed, on a market', () => {
+    expect(query({ listedOn: 'afternic' })).toEqual(['listed.com']);
+    expect(query({ notListedOn: 'afternic' })).toEqual(['other.com']);
+    expect(query({ listedOn: 'sedo' })).toEqual([]);
+  });
+});
+
+describe('askingPrice and price ranges', () => {
+  const domains = [
+    'bin.com',
+    'offer.com',
+    'euro.com',
+    'floor.com',
+    'none.com',
+  ].map((domainName) => domain({ domainName }));
+  const extras: RowExtras = {
+    listPrices: {
+      'bin.com': { amount: '5000', currency: 'USD', updatedAt: 0 },
+      'offer.com': {
+        amount: null,
+        minOffer: '500',
+        currency: 'USD',
+        updatedAt: 0,
+      },
+      'floor.com': {
+        amount: null,
+        floor: '200',
+        currency: 'USD',
+        updatedAt: 0,
+      },
+      'euro.com': {
+        amount: '3000',
+        minOffer: '1000',
+        currency: 'EUR',
+        updatedAt: 0,
+      },
+    },
+  };
+  const query = (args: QueryArgs) =>
+    queryPortfolio(domains, [], {}, META, args, new Map(), extras).rows.map(
+      (r) => r.domainName,
+    );
+
+  it('keeps names whose asking price has any of the kinds', () => {
+    expect(query({ askingPrice: ['forSale'] })).toEqual([
+      'bin.com',
+      'offer.com',
+      'euro.com',
+      'floor.com',
+    ]);
+    expect(query({ askingPrice: ['minOffer'] })).toEqual([
+      'offer.com',
+      'euro.com',
+    ]);
+    expect(query({ askingPrice: ['bin', 'none'] })).toEqual([
+      'bin.com',
+      'euro.com',
+      'none.com',
+    ]);
+  });
+
+  it('ranges need the amount, and priceCurrency limits them', () => {
+    expect(query({ binMax: 10000 })).toEqual(['bin.com', 'euro.com']);
+    expect(query({ binMax: 10000, priceCurrency: 'usd' })).toEqual(['bin.com']);
+    expect(query({ minOfferMin: 600 })).toEqual(['euro.com']);
+    expect(query({ floorMax: 500 })).toEqual(['floor.com']);
   });
 });

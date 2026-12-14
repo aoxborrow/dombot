@@ -1,6 +1,7 @@
+import { selectDisplayedDetail } from '../../store/portfolio-optimism';
 import { domainKey } from '../../../shared/account-key';
 import { useMemo, useState } from 'react';
-import { ChevronRight, Copy, TriangleAlert } from 'lucide-react';
+import { ChevronRight, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import type {
   BulkJob,
@@ -12,6 +13,7 @@ import type {
 } from '../../../shared/ipc';
 import { friendlyError } from '../../../shared/domain-ops';
 import { useAppStore } from '../../store/app';
+import { InlineWarning } from '../InlineWarning';
 import {
   bucketSelection,
   bulkOpTitle,
@@ -64,7 +66,13 @@ import { NameserversEditor } from './NameserversEditor';
 import { UrlForwardingEditor } from './UrlForwardingEditor';
 import { EmailForwardingEditor } from './EmailForwardingEditor';
 import { useNameserverPresets } from './useNameserverPresets';
-import { priceMoney } from '../../lib/renewals';
+import type { NameserversOp } from '../../lib/nameserver-input';
+import {
+  DEFAULT_CURRENCY,
+  DEFAULT_NUMBER_FORMAT,
+  formatMoneyNumber,
+} from '../../../shared/money';
+import { DomainName } from './DomainName';
 
 /**
  * The three-stage bulk dialog every bulk op uses:
@@ -82,6 +90,7 @@ import { priceMoney } from '../../lib/renewals';
 export function BulkActionDialog({
   initialOp,
   domains,
+  retryPool,
   jobId: initialJobId = null,
   onClose,
 }: {
@@ -89,12 +98,15 @@ export function BulkActionDialog({
   initialOp: DomainOp;
   /** The selected domains (merged rows). */
   domains: Domain[];
+  /** Every held row, for Retry failed to find the job's names in.
+   *  Defaults to `domains`. */
+  retryPool?: Domain[];
   jobId?: string | null;
   onClose: () => void;
 }) {
   const bulk = useAppStore((s) => s.bulk);
   const registrars = useAppStore((s) => s.registrars);
-  const enriched = useAppStore((s) => s.enriched);
+  const enriched = useAppStore(selectDisplayedDetail);
   const pricing = useAppStore((s) => s.pricing);
   const startBulk = useAppStore((s) => s.startBulk);
   const cancelBulk = useAppStore((s) => s.cancelBulk);
@@ -105,8 +117,11 @@ export function BulkActionDialog({
   // After "Retry failed": only these targets are offered in Configure.
   const [retryOf, setRetryOf] = useState<Set<string> | null>(null);
   const [starting, setStarting] = useState(false);
-  // The nameserver editor's parsed set (null while invalid/empty).
-  const [nsValid, setNsValid] = useState<string[] | null>(null);
+  // The nameserver editor's write (null while invalid/empty).
+  const [nsOp, setNsOp] = useState<NameserversOp | null>(null);
+  // What the selection is bucketed against: the editor's choice once there is
+  // one, since a registrar default isn't offered everywhere.
+  const gateOp: DomainOp = op.kind === 'nameservers' && nsOp ? nsOp : op;
 
   const job = bulk && bulk.id === jobId ? bulk : null;
   const stage: 'configure' | 'running' | 'done' = !job
@@ -115,20 +130,24 @@ export function BulkActionDialog({
       ? 'running'
       : 'done';
 
+  // Retry looks the failed names up among every held row: by then the
+  // selection may have been cleared (a filter change, or reopened via View).
   const candidates = useMemo(
     () =>
-      retryOf ? domains.filter((d) => retryOf.has(domainKey(d))) : domains,
-    [domains, retryOf],
+      retryOf
+        ? (retryPool ?? domains).filter((d) => retryOf.has(domainKey(d)))
+        : domains,
+    [domains, retryPool, retryOf],
   );
   const buckets = useMemo(
     () =>
       bucketSelection(
         candidates,
-        op,
+        gateOp,
         registrars,
         (d) => domainKey(d) in enriched,
       ),
-    [candidates, op, registrars, enriched],
+    [candidates, gateOp, registrars, enriched],
   );
 
   // Payload validation. Forwarding rules are checked registrar-agnostically
@@ -163,10 +182,10 @@ export function BulkActionDialog({
       };
     }
     if (op.kind === 'nameservers') {
-      return { validation: null, conflicts: none, ready: nsValid !== null };
+      return { validation: null, conflicts: none, ready: nsOp !== null };
     }
     return { validation: null, conflicts: none, ready: true };
-  }, [op, buckets.eligible, nsValid]);
+  }, [op, buckets.eligible, nsOp]);
 
   const held = useMemo(
     () =>
@@ -191,7 +210,7 @@ export function BulkActionDialog({
     try {
       const finalOp: DomainOp =
         op.kind === 'nameservers'
-          ? { kind: 'nameservers', nameservers: nsValid ?? [] }
+          ? (nsOp ?? op)
           : op.kind === 'urlForwarding'
             ? { ...op, forwards: op.forwards.map(normalizeUrlForward) }
             : op.kind === 'emailForwarding'
@@ -204,7 +223,7 @@ export function BulkActionDialog({
       }));
       const started = await startBulk(targets, finalOp);
       setJobId(started.id);
-      if (finalOp.kind === 'nameservers') {
+      if (finalOp.kind === 'nameservers' && !finalOp.registrarDefault) {
         void rememberNameservers(finalOp.nameservers);
       }
     } catch (err) {
@@ -269,7 +288,7 @@ export function BulkActionDialog({
             onChange={(on) => setOp(flagOp(op.kind as FlagKind, on))}
           />
         )}
-        {op.kind === 'nameservers' && <BulkNameservers onChange={setNsValid} />}
+        {op.kind === 'nameservers' && <BulkNameservers onChange={setNsOp} />}
         {op.kind === 'urlForwarding' && (
           <>
             <UrlForwardingEditor
@@ -311,11 +330,10 @@ export function BulkActionDialog({
           />
         )}
         {op.kind === 'authCode' && (
-          <p className="inline-flex items-start gap-1.5 text-xs text-muted-foreground">
-            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <InlineWarning>
             Auth codes are transfer secrets. They’re shown once here and never
             stored by DomBot; export them only if you need a file.
-          </p>
+          </InlineWarning>
         )}
         <Buckets buckets={buckets} held={held} />
       </ConfirmDialog>
@@ -452,6 +470,10 @@ function configureDescription(
     return 'Another bulk action is running — wait for it to finish.';
   if (retrying) return 'Retrying the domains that failed last time.';
   switch (op.kind) {
+    case 'privacy':
+      return op.enabled
+        ? 'Applied one domain at a time, paced per registrar. You can cancel while it runs.'
+        : 'Exposes the registrant name, address, email, and phone in public WHOIS on every domain below. Some registrars, like GoDaddy, record your agreement and IP address. Paced per registrar; you can cancel while it runs.';
     case 'nameservers':
       return 'Replaces the full nameserver set on every domain below. Paced per registrar; you can cancel while it runs.';
     case 'urlForwarding':
@@ -531,7 +553,7 @@ function FlagChooser({
 function BulkNameservers({
   onChange,
 }: {
-  onChange: (nameservers: string[] | null) => void;
+  onChange: (op: NameserversOp | null) => void;
 }) {
   const presets = useNameserverPresets();
   return (
@@ -542,6 +564,11 @@ function BulkNameservers({
       <NameserversEditor
         initial={[]}
         presets={presets}
+        registrarDefault={{
+          description:
+            'Each domain back on its own registrar’s nameservers. Domains whose registrar can’t do this are skipped.',
+          reason: null,
+        }}
         showActions={false}
         onChange={onChange}
       />
@@ -599,6 +626,7 @@ function BulkRenew({
   domains: Domain[];
   pricing: ReturnType<typeof useAppStore.getState>['pricing'];
 }) {
+  const settings = useAppStore((s) => s.settings);
   // Summed per currency: prices aren't converted.
   let known = 0;
   const totals = new Map<string, number>();
@@ -610,7 +638,14 @@ function BulkRenew({
     }
   }
   const total = [...totals]
-    .map(([currency, n]) => priceMoney(n, currency))
+    .map(([currency, n]) =>
+      formatMoneyNumber(
+        n,
+        currency,
+        settings?.preferredCurrency ?? DEFAULT_CURRENCY,
+        settings?.numberFormat ?? DEFAULT_NUMBER_FORMAT,
+      ),
+    )
     .join(' + ');
   const hasPorkbun = domains.some((d) => d.registrar === 'porkbun');
   return (
@@ -653,12 +688,11 @@ function BulkRenew({
           )}
         </dd>
       </dl>
-      <p className="inline-flex items-start gap-1.5 text-xs text-muted-foreground">
-        <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <InlineWarning>
         Estimates only — each registrar charges its own price, which can differ
         for premium names. Renewals run one at a time and are never retried
         automatically.
-      </p>
+      </InlineWarning>
     </div>
   );
 }
@@ -722,7 +756,7 @@ function ResultsList({
             <StatusDot status={r.status} />
           </span>
           <span className="w-44 shrink-0 truncate font-mono">
-            {r.target.domainName}
+            <DomainName name={r.target.domainName} />
           </span>
           <span
             className={cn(
@@ -780,7 +814,7 @@ function AuthCodeResults({ results }: { results: DomainOpResult[] }) {
           >
             <StatusDot status={r.status} />
             <span className="w-48 shrink-0 truncate font-mono">
-              {r.target.domainName}
+              <DomainName name={r.target.domainName} />
             </span>
             {r.data?.authCode ? (
               <>
@@ -844,12 +878,12 @@ function Buckets({
       />
       <Bucket
         label="Rules the registrar can’t take — held back"
-        tone="text-amber-600 dark:text-amber-400"
+        tone="text-amber-500 dark:text-amber-400"
         items={held.map((h) => ({ name: h.domain.domainName, note: h.reason }))}
       />
       <Bucket
         label="Not supported by the registrar"
-        tone="text-amber-600 dark:text-amber-400"
+        tone="text-amber-500 dark:text-amber-400"
         items={buckets.unsupported.map((s) => ({
           name: s.domain.domainName,
           note: s.reason,
@@ -869,6 +903,17 @@ function Bucket({
   items: { name: string; note: string }[];
 }) {
   const [open, setOpen] = useState(false);
+  // One entry per distinct note, its domains under it: a reason is usually
+  // the same for every domain at a registrar, so it's said once.
+  const groups = useMemo(() => {
+    const byNote = new Map<string, string[]>();
+    for (const it of items) {
+      const names = byNote.get(it.note);
+      if (names) names.push(it.name);
+      else byNote.set(it.note, [it.name]);
+    }
+    return [...byNote];
+  }, [items]);
   if (items.length === 0) return null;
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -879,11 +924,13 @@ function Bucket({
         <span className="tabular-nums">{items.length}</span> {label}
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <ul className="mt-1 ml-5 max-h-40 overflow-y-auto text-xs">
-          {items.map((it) => (
-            <li key={it.name} className="flex gap-2 py-0.5">
-              <span className="font-mono">{it.name}</span>
-              <span className="truncate text-muted-foreground">{it.note}</span>
+        {/* min-w-0 and wrapping text: the dialog is a grid, so one long
+            unbreakable line would widen the whole dialog past its edge. */}
+        <ul className="mt-1 ml-5 flex max-h-40 min-w-0 flex-col gap-1.5 overflow-y-auto text-xs">
+          {groups.map(([note, names]) => (
+            <li key={note} className="min-w-0 [overflow-wrap:anywhere]">
+              <p className="text-muted-foreground">{note}</p>
+              <p className="font-mono">{names.join(', ')}</p>
             </li>
           ))}
         </ul>
