@@ -166,7 +166,7 @@ credit the author on the commits that do (`Co-Authored-By`).
   ([exchange-rates.md](exchange-rates.md)).
 - The monthly sale-value trend; breakdowns by market, TLD, registrar.
 - CSV export of the filtered records, with the shared CSV formula guard.
-- Holding period and realized ROI where purchase data exists.
+- Holding period and acquisition-based ROI where purchase data exists.
 - The rules: blank is unknown, zero only when confirmed, estimated renewal
   prices are never used as historical costs, coverage counts beside partial
   totals.
@@ -228,3 +228,20 @@ Each can be its own PR, in this order:
    (today) or names priced in DomBot?
 3. Should Domains' summary cards be optional (a preference), or hide on
    narrow screens?
+
+## Reading the filtered sales report
+
+Gross uses completed contract prices. Net uses the market figure or price
+less fees, which may be estimated. Neither confirms a cash receipt. Profit
+here is net less acquisition cost on completed sales, before renewal and
+other holding costs. It is not realized cash profit. ROI divides summed
+profit by summed acquisition cost over the same subset of sales with known
+net and positive cost. A confirmed free acquisition contributes to profit
+only. A blank cost contributes to neither.
+
+The cards use the reporting currency. The filtered CSV keeps each sale in
+its original currency. **Acquired on**, **Purchase price** and **Purchase
+currency** identify the holding and its original basis. **Cost** is that
+basis in the sale currency, converted at acquisition. When a conversion
+is unavailable, Cost and Profit stay blank and the original basis remains.
+**Fees estimated** flags commission estimates.

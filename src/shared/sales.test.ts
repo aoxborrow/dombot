@@ -87,6 +87,27 @@ const build = (
   });
 
 describe('buildSaleRecords', () => {
+  it('counts free acquisitions in profit but excludes them from both sides of ROI', () => {
+    const [paid] = build([purchase, sale]);
+    const [free] = build([{ ...purchase, amount: '0.00' }, sale]);
+    const [unknown] = build([sale]);
+    expect(saleTotalsIn([paid, free, unknown], 'USD', fx)).toMatchObject({
+      sold: 3,
+      profit: '1700.00',
+      profitCount: 2,
+      roiCount: 1,
+      roi: 8,
+    });
+  });
+
+  it.each(['in_progress', 'cancelled', 'unknown'] as const)(
+    'leaves profit blank for a %s market sale even with an expected net',
+    (status) => {
+      const [r] = build([purchase], [marketSale({ status, paidOutOn: null })]);
+      expect(r).toMatchObject({ net: '800.00', cost: '100.00', profit: null });
+    },
+  );
+
   it('works out net, profit and holding period from complete facts', () => {
     const [r] = build([sale, purchase]);
     expect(r).toMatchObject({
@@ -428,6 +449,34 @@ describe('totals in one currency', () => {
 });
 
 describe('saleRecordsCsv', () => {
+  it.each([
+    ['USD', '100.00', '800.00'],
+    ['EUR', '125.00', '775.00'],
+    ['TWD', '', ''],
+  ] as const)(
+    'retains the original %s purchase even without a rate',
+    (currency, cost, profit) => {
+      const csv = saleRecordsCsv(
+        build([{ ...purchase, currency }, sale], [], [], fx),
+        {
+          source: () => 'Private',
+          registrar: () => '',
+        },
+      );
+      const [header, row] = csv.split('\r\n').map((line) => line.split(','));
+      expect(
+        Object.fromEntries(header.map((h, i) => [h, row[i]])),
+      ).toMatchObject({
+        'Acquired on': '2025-01-01',
+        'Purchase price': '100.00',
+        'Purchase currency': currency,
+        Currency: 'USD',
+        Cost: cost,
+        Profit: profit,
+      });
+    },
+  );
+
   it('leaves unknowns blank and guards formulas', () => {
     const csv = saleRecordsCsv(build([sale]), {
       source: () => '=Private',
@@ -436,7 +485,7 @@ describe('saleRecordsCsv', () => {
     const [head, row] = csv.split('\r\n');
     expect(head).toMatch(/^Domain,Sold on,Source/);
     expect(row).toBe(
-      "example.com,2026-01-01,'=Private,completed,,USD,1000.00,100.00,900.00,,,,,,",
+      "example.com,2026-01-01,'=Private,completed,,USD,1000.00,100.00,900.00,,,,,,,,,No",
     );
   });
 });

@@ -83,11 +83,11 @@ export interface SaleRecord {
   /** What you paid, in the sale's currency (converted at the purchase date
    *  when you paid in another); null when unknown or not convertible. */
   cost: string | null;
-  /** What you paid as recorded, when `cost` is converted from it. */
+  /** What you paid as recorded, when currencies differ, even without a rate. */
   costPaid: { amount: string; currency: string } | null;
   /** Days from acquisition to sale; null without both dates. */
   holdingDays: number | null;
-  /** Net less cost; null unless both are known. */
+  /** Completed sale net less acquisition cost, before holding costs. */
   profit: string | null;
   /**
    * Sold, but a connected registrar account still holds the name: the buyer
@@ -287,6 +287,7 @@ function toRecord(
       : null;
   const netUnits = units(net);
   const costUnits = units(cost);
+  const status = sale?.status ?? 'completed';
   return {
     id: event ? event.id : `market:${marketSaleKey(sale!)}`,
     name,
@@ -302,7 +303,7 @@ function toRecord(
     marketSale: sale ? marketSaleKey(sale) : null,
     marketAccountId: sale?.accountId ?? null,
     marketSaleId: sale?.id ?? null,
-    status: event && !sale ? 'completed' : (sale?.status ?? 'completed'),
+    status,
     step: sale && sale.status !== 'completed' ? sale.action : null,
     authCodeSent: sale?.authCodeSent === true,
     kind: sale?.kind ?? 'unknown',
@@ -316,10 +317,10 @@ function toRecord(
     registrarAccountId: h.account,
     acquiredOn: acquired?.date ?? null,
     cost,
-    costPaid: converted ? paid : null,
+    costPaid: paid && paid.currency !== currency ? paid : null,
     holdingDays: held !== null && held >= 0 ? held : null,
     profit:
-      netUnits !== null && costUnits !== null
+      status === 'completed' && netUnits !== null && costUnits !== null
         ? decimal(netUnits - costUnits, currency)
         : null,
     awaitingTransfer: false,
@@ -392,9 +393,10 @@ export interface SaleTotals {
   /** Gross ÷ sales with a price; null with none. */
   average: string | null;
   profit: string;
-  /** Sales with both a net and a cost: what profit and ROI cover. */
+  /** Completed sales with both net and acquisition cost. */
   profitCount: number;
-  /** Profit ÷ cost over the sales that have both; null when cost is 0. */
+  /** Profit ÷ acquisition cost over sales with a positive cost. */
+  roiCount: number;
   roi: number | null;
   /** Average days held, over the sales with both dates. */
   holdingDays: number | null;
@@ -431,7 +433,10 @@ function totalsOf(currency: string, list: readonly SaleRecord[]): SaleTotals {
   const net = sum(done.map((r) => units(r.net)));
   const both = done.filter((r) => r.profit !== null);
   const profit = sum(both.map((r) => units(r.profit)));
-  const cost = sum(both.map((r) => units(r.cost)));
+  // A free acquisition contributes profit but has no defined return.
+  const invested = both.filter((r) => (units(r.cost) ?? 0) > 0);
+  const cost = sum(invested.map((r) => units(r.cost)));
+  const gain = sum(invested.map((r) => units(r.profit)));
   const held = done.flatMap((r) =>
     r.holdingDays === null ? [] : [r.holdingDays],
   );
@@ -454,7 +459,8 @@ function totalsOf(currency: string, list: readonly SaleRecord[]): SaleTotals {
       : null,
     profit: decimal(profit.total, c),
     profitCount: both.length,
-    roi: cost.total > 0 ? profit.total / cost.total : null,
+    roiCount: invested.length,
+    roi: cost.total > 0 ? gain.total / cost.total : null,
     holdingDays: held.length
       ? Math.round(held.reduce((a, b) => a + b, 0) / held.length)
       : null,
@@ -657,8 +663,11 @@ const SALE_CSV_HEADERS = [
   'Profit',
   'Days held',
   'Registrar',
+  'Purchase price',
+  'Purchase currency',
+  'Fees estimated',
 ];
-const NUMERIC = new Set([6, 7, 8, 11, 12, 13]);
+const NUMERIC = new Set([6, 7, 8, 11, 12, 13, 15]);
 
 /**
  * The records as CSV, unknown values blank. `sourceLabel` and
@@ -692,6 +701,9 @@ export function saleRecordsCsv(
         blank(r.profit),
         blank(r.holdingDays),
         labels.registrar(r),
+        blank(r.costPaid?.amount ?? r.cost),
+        blank(r.costPaid?.currency ?? (r.cost !== null ? r.currency : null)),
+        r.fees === null ? '' : r.feesEstimated ? 'Yes' : 'No',
       ]),
     ],
     NUMERIC,
