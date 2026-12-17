@@ -1,14 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getActiveRegistrars = vi.fn<() => string[]>();
-const getCachedPortfolio = vi.fn<() => { fetchedAt: number | null } | null>();
 const getPortfolio = vi.fn();
-const retryDeferredSyncs = vi.fn();
+const syncDueAccounts = vi.fn();
 vi.mock('./registrars', () => ({
   getActiveRegistrars: () => getActiveRegistrars(),
-  getCachedPortfolio: () => getCachedPortfolio(),
   getPortfolio: (...a: unknown[]) => getPortfolio(...a),
-  retryDeferredSyncs: () => retryDeferredSyncs(),
+  syncDueAccounts: (ms: number) => syncDueAccounts(ms),
 }));
 const isBulkRunning = vi.fn<() => boolean>();
 vi.mock('./bulk-jobs', () => ({ isBulkRunning: () => isBulkRunning() }));
@@ -32,10 +30,9 @@ beforeEach(() => {
   vi.setSystemTime(Date.parse('2026-06-01T12:00:00Z'));
   getActiveRegistrars.mockReturnValue(['dynadot']);
   isBulkRunning.mockReturnValue(false);
-  getCachedPortfolio.mockReturnValue({ fetchedAt: Date.now() - 30 * 60_000 });
   getPortfolio.mockResolvedValue({});
   syncMarkets.mockResolvedValue(0);
-  retryDeferredSyncs.mockResolvedValue(false);
+  syncDueAccounts.mockResolvedValue(false);
 });
 
 describe('syncAll', () => {
@@ -62,13 +59,14 @@ describe('syncAll', () => {
     expect(getPortfolio).not.toHaveBeenCalled();
   });
 
-  it('honors ifOlderThanMs: fresh cache → no sync; stale or missing → sync', async () => {
-    // Cache is 30 min old.
-    expect(await syncAll(60 * 60_000)).toBe(false);
-    expect(await syncAll(10 * 60_000)).toBe(true);
-    getCachedPortfolio.mockReturnValue(null);
-    expect(await syncAll(24 * 60 * 60_000)).toBe(true);
-    expect(getPortfolio).toHaveBeenCalledTimes(2);
+  it('delegates interval selection and broadcasts only actual work', async () => {
+    expect(await syncAll(86400000)).toBe(false);
+    expect(syncDueAccounts).toHaveBeenCalledWith(86400000);
+    expect(broadcastPortfolioChanged).not.toHaveBeenCalled();
+    syncDueAccounts.mockResolvedValueOnce(true);
+    expect(await syncAll(86400000)).toBe(true);
+    expect(getPortfolio).not.toHaveBeenCalled();
+    expect(broadcastPortfolioChanged).toHaveBeenCalledTimes(1);
   });
 
   it('reports false and does not notify when the sync throws', async () => {

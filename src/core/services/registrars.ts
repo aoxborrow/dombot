@@ -4,6 +4,7 @@ import { importedRows } from '../../shared/imported-domains';
 import { getImportedDomains } from './imported-domains';
 import {
   NotImplementedError,
+  AuthenticationError,
   RateLimitError,
   RegistrarClient,
   createRegistrar,
@@ -197,6 +198,9 @@ interface RegistrarPortfolioEntry {
   lastError: string | null;
   /** Absent in entries written before it was recorded. */
   lastErrorAt?: number | null;
+  /** Account-local backoff. A successful sync replaces the whole entry. */
+  inventoryFailures?: number;
+  inventoryRetryAt?: number;
   recovery?: RegistrarMeta['sync']['recovery'];
 }
 
@@ -691,6 +695,21 @@ async function performInventorySync(
     };
   }
   if ((generations.get(accountId) ?? 0) !== generation) return;
+  if (entry.lastError) {
+    const failures = Math.min(8, (prev?.inventoryFailures ?? 0) + 1);
+    const retryAfter =
+      failure instanceof RateLimitError ? failure.retryAfter : undefined;
+    entry.inventoryFailures = failures;
+    entry.inventoryRetryAt =
+      Date.now() +
+      Math.max(
+        failure instanceof AuthenticationError
+          ? 86400
+          : Math.min(6 * 3600, 300 * 2 ** (failures - 1)),
+        retryAfter != null && Number.isFinite(retryAfter) ? retryAfter : 0,
+      ) *
+        1000;
+  }
   if (name === 'dynadot' && failure instanceof RateLimitError) {
     const attempts = (scheduled ? (prev?.recovery?.attempts ?? 0) : 0) + 1;
     const reported = failure.retryAfter;
@@ -769,13 +788,27 @@ function syncRegistrarInto(
   return work;
 }
 
-/** Recover due accounts even when a healthy sibling makes the aggregate cache
- * look fresh. Uses the host's existing scheduler; creates no extra timer. */
-export async function retryDeferredSyncs(): Promise<boolean> {
+/** Select accounts before batching, so one recently refreshed account cannot
+ * postpone its siblings. Provider-specific recovery deadlines take priority. */
+export async function syncDueAccounts(intervalMs: number): Promise<boolean> {
+  const now = Date.now();
   const due = getActiveAccounts().filter((account) => {
-    if (account.registrar !== 'dynadot') return false;
-    const recovery = readRegistrarEntry(account.id)?.recovery;
-    return recovery?.state === 'deferred' && recovery.retryAt <= Date.now();
+    const entry = readRegistrarEntry(account.id);
+    if (account.registrar === 'dynadot' && entry?.recovery) {
+      if (entry.recovery.state === 'failed' || entry.recovery.retryAt > now)
+        return false;
+      if (entry.recovery.state === 'deferred') return true;
+    }
+    if (entry?.lastError && entry.inventoryRetryAt != null) {
+      return now >= entry.inventoryRetryAt;
+    }
+    const at = entry?.lastSyncedAt;
+    return (
+      at == null ||
+      !Number.isFinite(at) ||
+      at > now + 60_000 ||
+      now - at >= intervalMs
+    );
   });
   if (!due.length) return false;
   await syncAccounts(due, true);

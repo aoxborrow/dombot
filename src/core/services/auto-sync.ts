@@ -1,8 +1,7 @@
 import {
   getActiveRegistrars,
-  getCachedPortfolio,
   getPortfolio,
-  retryDeferredSyncs,
+  syncDueAccounts,
 } from './registrars';
 import { getSettings } from './settings';
 import { broadcastPortfolioChanged } from '../events';
@@ -63,23 +62,13 @@ export async function syncAll(ifOlderThanMs?: number): Promise<boolean> {
     let ran = false;
     if (getActiveRegistrars().length > 0) {
       try {
-        const fetchedAt = getCachedPortfolio()?.fetchedAt ?? 0;
-        if (
-          ifOlderThanMs !== undefined &&
-          Date.now() - fetchedAt < ifOlderThanMs
-        ) {
-          // Fresh enough, but an account whose sync was deferred (a rate
-          // limit) may be due again.
-          if (await retryDeferredSyncs()) {
-            broadcastPortfolioChanged();
-            ran = true;
-          }
-        } else {
+        if (ifOlderThanMs === undefined) {
           await getPortfolio(true, true);
-          broadcastPortfolioChanged();
-          console.log('[auto-sync] portfolio refreshed');
           ran = true;
+        } else {
+          ran = await syncDueAccounts(ifOlderThanMs);
         }
+        if (ran) broadcastPortfolioChanged();
       } catch (err) {
         // Best-effort — the next tick retries.
         console.error('[auto-sync] failed', err);
