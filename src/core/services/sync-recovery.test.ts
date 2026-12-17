@@ -60,6 +60,43 @@ afterEach(async () => {
 });
 
 describe('Dynadot inventory recovery', () => {
+  it('refreshes only the overdue sibling after an 18-hour single-account check', async () => {
+    const hour = 3600000;
+    await saveRegistrarCredentials('porkbun', {
+      apiKey: 'pk',
+      secretApiKey: 'secret',
+    });
+    await syncRegistrar('porkbun');
+    vi.setSystemTime(Date.now() + 18 * hour);
+    await syncRegistrar('dynadot');
+    const recent = state().lastSyncedAt;
+    list.mockClear();
+    vi.setSystemTime(Date.now() + 6 * hour);
+    expect(await syncAll(24 * hour)).toBe(true);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(state().lastSyncedAt).toBe(recent);
+    expect(
+      getRegistrarMetadata().find((m) => m.name === 'porkbun')!.sync
+        .lastSyncedAt,
+    ).toBe(Date.now());
+    expect(await syncAll(24 * hour)).toBe(false);
+  });
+
+  it('backs off a failed account independently and clears the delay on success', async () => {
+    const day = 86400000;
+    await syncRegistrar('dynadot');
+    vi.setSystemTime(Date.now() + day);
+    list.mockRejectedValueOnce(new Error('network unavailable'));
+    await syncAll(day);
+    expect(state().domainCount).toBe(1);
+    vi.setSystemTime(Date.now() + 299999);
+    expect(await syncAll(day)).toBe(false);
+    vi.setSystemTime(Date.now() + 1);
+    expect(await syncAll(day)).toBe(true);
+    expect(state().lastError).toBeNull();
+    expect(await syncAll(day)).toBe(false);
+  });
+
   it('coalesces overlapping manual and scheduled reads of the same account', async () => {
     let finish!: (domains: ReturnType<typeof held>) => void;
     list.mockImplementationOnce(
