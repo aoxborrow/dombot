@@ -123,6 +123,7 @@ const setTldRate = vi.fn();
 const resolvePricing = vi.fn();
 vi.mock('./pricing', () => ({
   usesPerNameQuote: () => false,
+  supportsOwnedRenewalQuote: () => true,
   tldOf: (d: string) => d.slice(d.indexOf('.') + 1),
   normalizeTld: (t: string) => t.trim().replace(/^\.+/, '').toLowerCase(),
   setTldRate: (...a: unknown[]) => setTldRate(...a),
@@ -148,6 +149,7 @@ import {
   getRegistrarCatalog,
   getRegistrarFeatures,
   getRegistrationQuote,
+  getRegistrarRenewalQuote,
   getCachedPortfolio,
   getDomainDetail,
   getMergedPortfolio,
@@ -616,6 +618,71 @@ describe('syncRegistrar — cache lifecycle', () => {
     await syncRegistrar('dynadot');
     expect(listPortfolio).not.toHaveBeenCalled();
     expect(store.portfolio.dynadot).toBeDefined();
+  });
+});
+
+describe('live renewal fallback', () => {
+  const target = {
+    registrar: 'godaddy',
+    accountId: 'godaddy',
+    domainName: 'example.io',
+  } as const;
+  beforeEach(async () => {
+    const pricing =
+      await vi.importActual<typeof import('./pricing')>('./pricing');
+    await hydrateStores();
+    resolvePricing.mockImplementation(pricing.resolvePricing);
+    storedCredentials.godaddy = { apiToken: 'pat' };
+    seedSlice('godaddy', [domain(target)]);
+    pricing.setTldRate('godaddy', 'io', 12, 'godaddy');
+    writeEntry('detail', 'godaddy:example.io', {
+      renewalQuote: { renewal: 85, currency: 'USD' },
+    });
+    writeEntry('detail', 'other:example.io', {
+      renewalQuote: { renewal: 99, currency: 'JPY' },
+    });
+  });
+  afterEach(() => {
+    resolvePricing.mockReset();
+  });
+  const lookup = () => getRenewalPriceLive('godaddy', 'example.io', 'godaddy');
+  it.each([
+    [null, 85],
+    [undefined, 85],
+    [44, 44],
+    [0, 0],
+  ])('resolves a live amount of %s', async (renewal, expected) => {
+    clientMethods.getPricing.mockResolvedValueOnce({
+      renewal,
+      currency: 'USD',
+    });
+    expect(await lookup()).toMatchObject({
+      renewal: expected,
+      currency: 'USD',
+      source: 'api',
+    });
+  });
+  it('keeps the saved quote on failure but never returns it as current', async () => {
+    clientMethods.getPricing
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({});
+    expect(await lookup()).toMatchObject({ renewal: 85, currency: 'USD' });
+    expect(await getRegistrarRenewalQuote(target)).toBeNull();
+  });
+  it('uses the extension rate when only another account has a saved quote', async () => {
+    clearEntry('detail', 'godaddy:example.io');
+    clientMethods.getPricing.mockResolvedValueOnce({});
+    expect(await lookup()).toMatchObject({ renewal: 12, source: 'tld' });
+  });
+  it('keeps manual overrides ahead of a live price', async () => {
+    const pricing =
+      await vi.importActual<typeof import('./pricing')>('./pricing');
+    pricing.setManualPrice('example.io', { amount: '21', currency: 'USD' });
+    clientMethods.getPricing.mockResolvedValueOnce({
+      renewal: 44,
+      currency: 'USD',
+    });
+    expect(await lookup()).toMatchObject({ renewal: 21, source: 'manual' });
   });
 });
 
