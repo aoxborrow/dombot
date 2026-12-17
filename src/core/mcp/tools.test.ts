@@ -1105,6 +1105,37 @@ describe('local write tools', () => {
     ]);
   });
 
+  it('returns GoDaddy quote provenance and billing context for the selected holding', async () => {
+    const { getRenewalPriceLive } = await import('../services/registrars');
+    const price = {
+      domain: 'example.com',
+      registrar: 'godaddy',
+      accountId: 'selected',
+      currency: 'JPY',
+      renewal: 1159,
+      source: 'api',
+      observedAt: 100,
+      inventoryAt: 80,
+      quoteSource: 'saved',
+    } as const;
+    vi.mocked(getRenewalPriceLive).mockResolvedValueOnce(price);
+    expect(
+      await call('domain_renewal_price', {
+        registrar: 'godaddy',
+        accountId: 'selected',
+        domain: 'example.com',
+      }),
+    ).toMatchObject({
+      ...price,
+      note: expect.stringContaining('active add-ons'),
+    });
+    expect(getRenewalPriceLive).toHaveBeenCalledExactlyOnceWith(
+      'godaddy',
+      'example.com',
+      'selected',
+    );
+  });
+
   it('domain_renewal_price_set defaults to USD and clears with null', async () => {
     await call('domain_renewal_price_set', { domain: 'a.com', amount: '89' });
     expect(setManualPrice).toHaveBeenLastCalledWith('a.com', {

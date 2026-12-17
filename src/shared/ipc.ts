@@ -721,7 +721,12 @@ export interface McpClient {
 export type PriceSource = 'api' | 'tld' | 'base' | 'manual' | 'unavailable';
 
 /** A domain's annual renewal price (USD), with provenance. */
+export const GODADDY_QUOTE_NOTE =
+  'GoDaddy includes active add-ons and excludes taxes and fees. Dashboard checkout may differ.';
 export interface RenewalPricing {
+  quoteSource?: 'saved' | 'live';
+  observedAt?: number | null;
+  inventoryAt?: number | null;
   accountId?: string;
   domain: string;
   registrar: string;

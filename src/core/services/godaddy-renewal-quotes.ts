@@ -34,11 +34,19 @@ export function dummyNameForTld(tld: string): string {
  * null and lets the base rate fill in.
  */
 export function renewalFromGodaddyPricing(pricing: {
+  currency?: string;
+  premium?: boolean;
   renewal?: number | null;
   registration?: number | null;
 }): number | null {
-  if (typeof pricing.renewal === 'number') return pricing.renewal;
-  return typeof pricing.registration === 'number' ? pricing.registration : null;
+  if (pricing.currency !== 'USD' || pricing.premium) return null;
+  const amount = pricing.renewal ?? pricing.registration;
+  return typeof amount === 'number' &&
+    Number.isFinite(amount) &&
+    amount >= 0 &&
+    amount <= 1e12
+    ? amount
+    : null;
 }
 
 /**
@@ -47,11 +55,12 @@ export function renewalFromGodaddyPricing(pricing: {
  * availability check marked premium.
  */
 export function planGoDaddyRenewalFetches(
-  domains: { domainName: string }[],
+  domains: { domainName: string; deleted?: boolean }[],
   premiumByDomain: Map<string, boolean | undefined>,
 ): GoDaddyRenewalPlan {
   const byTld = new Map<string, string[]>();
   for (const d of domains) {
+    if (d.deleted) continue;
     const tld = tldOf(d.domainName);
     if (!tld) continue;
     const list = byTld.get(tld);
@@ -85,10 +94,11 @@ export function planGoDaddyRenewalFetches(
 
 /** TLDs that can carry premium names — we ask availability for the flag. */
 export function tldsNeedingPremiumFlags(
-  domains: { domainName: string }[],
+  domains: { domainName: string; deleted?: boolean }[],
 ): string[] {
   const tlds = new Set<string>();
   for (const d of domains) {
+    if (d.deleted) continue;
     const tld = tldOf(d.domainName);
     if (tld && !isUniformTld(tld)) tlds.add(tld);
   }

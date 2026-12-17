@@ -70,15 +70,30 @@ describe('dummyNameForTld', () => {
 describe('renewalFromGodaddyPricing', () => {
   it('takes the renewal figure over the register price', () => {
     expect(
-      renewalFromGodaddyPricing({ renewal: 8.99, registration: 11.99 }),
+      renewalFromGodaddyPricing({
+        currency: 'USD',
+        renewal: 8.99,
+        registration: 11.99,
+      }),
     ).toBe(8.99);
   });
 
   it('reads a missing renewal as "same as register"', () => {
     // v3 omits renewalPrice when it is identical to price.
-    expect(renewalFromGodaddyPricing({ registration: 21.99 })).toBe(21.99);
+    expect(
+      renewalFromGodaddyPricing({ currency: 'USD', registration: 21.99 }),
+    ).toBe(21.99);
   });
 
+  it.each([
+    { currency: 'JPY', renewal: 99 },
+    { renewal: 12 },
+    { currency: 'USD', renewal: -1 },
+    { currency: 'USD', renewal: Infinity },
+    { currency: 'USD', renewal: 85, premium: true },
+  ])('rejects unsafe extension sample %#', (sample) => {
+    expect(renewalFromGodaddyPricing(sample)).toBeNull();
+  });
   it('is null when the term carries no prices at all', () => {
     expect(renewalFromGodaddyPricing({})).toBeNull();
   });

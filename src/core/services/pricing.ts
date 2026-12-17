@@ -87,6 +87,7 @@ export function supportsOwnedRenewalQuote(
 
 /** A per-name renewal quote fetched during Sync and stored with the detail. */
 export interface RenewalQuote {
+  observedAt?: number;
   renewal: number | null;
   currency: string;
 }

@@ -1,3 +1,4 @@
+import { GODADDY_QUOTE_NOTE } from '../../../shared/ipc';
 import { useRef, useState } from 'react';
 import type { DomainTarget, RegistrarRenewalQuote } from '../../../shared/ipc';
 import { formatMoneyNumber, type NumberFormatId } from '../../../shared/money';
@@ -66,6 +67,11 @@ export function RenewalQuoteTrigger({
               <p className="text-xs text-muted-foreground">
                 Checked {new Date(quote.checkedAt).toLocaleString()}
               </p>
+              {target.registrar === 'godaddy' && (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {GODADDY_QUOTE_NOTE}
+                </p>
+              )}
             </>
           ) : (
             <p>No current quote available for this domain.</p>

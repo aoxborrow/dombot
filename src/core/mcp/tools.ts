@@ -1,3 +1,4 @@
+import { GODADDY_QUOTE_NOTE } from '../../shared/ipc';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type {
@@ -2285,7 +2286,12 @@ export function registerTools(server: McpServer): void {
     async ({ accountId, registrar, domain }) => {
       const r = resolveRegistrar(domain, registrar, accountId);
       const account = resolveDomainAccount(r, domain, accountId);
-      return json(await getRenewalPriceLive(r, domain, account.id));
+      const price = await getRenewalPriceLive(r, domain, account.id);
+      return json(
+        r === 'godaddy' && price.source === 'api'
+          ? { ...price, note: GODADDY_QUOTE_NOTE }
+          : price,
+      );
     },
   );
 
