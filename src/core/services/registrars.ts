@@ -808,6 +808,52 @@ async function fetchRenewalQuote(
   }
 }
 
+function stopGoDaddyReads(error: unknown): boolean {
+  return (
+    !!error &&
+    typeof error === 'object' &&
+    'status' in error &&
+    (error.status === 401 || error.status === 403 || error.status === 429)
+  );
+}
+
+async function readGoDaddyQuote(
+  client: RegistrarClient,
+  domain: string,
+  onStop?: () => void,
+): Promise<RenewalQuote | null> {
+  try {
+    // Until the SDK release lands, older clients have no owned-quote capability.
+    if (
+      !('getRenewalQuote' in client) ||
+      typeof client.getRenewalQuote !== 'function'
+    )
+      return null;
+    const ascii = toAscii(domain);
+    const result = await client.getRenewalQuote(ascii, {
+      retries: 0,
+      timeout: 15_000,
+    });
+    if (
+      result?.domain !== ascii ||
+      result.period !== 1 ||
+      !Number.isFinite(result.renewal) ||
+      result.renewal < 0 ||
+      result.renewal > 1e12 ||
+      !currencyInfo(result.currency)
+    )
+      return null;
+    return {
+      renewal: result.renewal,
+      currency: result.currency,
+      observedAt: Date.now(),
+    };
+  } catch (error) {
+    if (stopGoDaddyReads(error)) onStop?.();
+    return null;
+  }
+}
+
 /**
  * The account's own renewal rate for one TLD, from GoDaddy's v3 availability
  * price. Quotes a random unregistered name rather than an owned one: a taken
@@ -817,19 +863,21 @@ async function fetchRenewalQuote(
  */
 async function fetchGodaddyTldRenewal(
   tld: string,
-  ownedSample: string,
+  ownedSample: string | undefined,
   accountId: string,
 ): Promise<number | null> {
   const names = [dummyNameForTld(tld), dummyNameForTld(tld), ownedSample];
   for (const domain of names) {
+    if (!domain) continue;
     try {
       const pricing = await getRegistrarClient('godaddy', accountId).getPricing(
         domain,
+        { retries: 0 },
       );
       const renewal = renewalFromGodaddyPricing(pricing);
       if (renewal != null) return renewal;
     } catch (err) {
-      console.warn(`[pricing] GoDaddy getPricing(${domain}) failed`, err);
+      if (stopGoDaddyReads(err)) throw err;
     }
   }
   return null;
@@ -844,11 +892,8 @@ async function fetchGodaddyTldRenewal(
  * authenticated user and reads premium renewals off its availability check
  * (see syncNamecheapRenewalQuotes).
  *
- * Known gap: a premium name we *own* is quoted by its real name, and GoDaddy
- * often returns no prices for a registered name — so that quote can come back
- * empty and the name falls back to its TLD rate, understating it. Quoting a
- * dummy instead is not an option there; a premium price belongs to the
- * specific name.
+ * Missing flags leave an estimate. Individual checks use the owned endpoint
+ * even when availability could not identify a premium name.
  */
 async function syncRenewalQuotes(
   name: RegistrarName,
@@ -893,13 +938,14 @@ async function syncGoDaddyRenewalQuotes(
   accountId: string,
   generation: number,
 ): Promise<void> {
+  domains = domains.filter((row) => !row.deleted);
   if (domains.length === 0) return;
   const stillCurrent = () => (generations.get(accountId) ?? 0) === generation;
 
+  const client = getRegistrarClient('godaddy', accountId);
   const premiumByDomain = new Map<string, boolean | undefined>();
   const needFlags = new Set(tldsNeedingPremiumFlags(domains));
   if (needFlags.size > 0) {
-    const client = getRegistrarClient('godaddy', accountId);
     const names = domains
       .filter((d) => needFlags.has(tldOf(d.domainName)))
       .map((d) => d.domainName);
@@ -907,11 +953,12 @@ async function syncGoDaddyRenewalQuotes(
       if (!stillCurrent()) return;
       const chunk = names.slice(i, i + AVAILABILITY_BATCH);
       try {
-        const results = await client.checkAvailability(chunk);
+        const results = await client.checkAvailability(chunk, { retries: 0 });
         for (const r of results) {
           premiumByDomain.set(r.domainName.toLowerCase(), r.premium);
         }
-      } catch {
+      } catch (error) {
+        if (stopGoDaddyReads(error)) return;
         // Flags stay unknown — we fall back to one TLD sample.
       }
     }
@@ -920,11 +967,20 @@ async function syncGoDaddyRenewalQuotes(
   const plan = planGoDaddyRenewalFetches(domains, premiumByDomain);
   for (const sample of plan.tldSamples) {
     if (!stillCurrent()) return;
-    const renewal = await fetchGodaddyTldRenewal(
-      sample.tld,
-      sample.domain,
-      accountId,
-    );
+    let renewal;
+    try {
+      renewal = await fetchGodaddyTldRenewal(
+        sample.tld,
+        !needFlags.has(sample.tld) ||
+          premiumByDomain.get(sample.domain.toLowerCase()) === false
+          ? sample.domain
+          : undefined,
+        accountId,
+      );
+    } catch (error) {
+      if (stopGoDaddyReads(error)) return;
+      throw error;
+    }
     if (renewal != null) {
       setTldRate('godaddy', sample.tld, renewal, accountId);
     } else {
@@ -936,10 +992,14 @@ async function syncGoDaddyRenewalQuotes(
 
   const CONCURRENCY = 4;
   let next = 0;
+  let stopped = false;
   const worker = async (): Promise<void> => {
-    while (next < plan.premiums.length) {
+    while (!stopped && stillCurrent() && next < plan.premiums.length) {
       const domain = plan.premiums[next++];
-      const quote = await fetchRenewalQuote('godaddy', domain, accountId);
+      if (stopped) return;
+      const quote = await readGoDaddyQuote(client, domain, () => {
+        stopped = true;
+      });
       if (!stillCurrent()) return;
       // A priceless quote is no better than nothing: storing it would only
       // pin an empty entry over the TLD rate on the next read.
@@ -1296,12 +1356,20 @@ export function getPortfolioPricing(): Record<string, RenewalPricing> {
       d.accountId,
     );
     const canCheckQuote =
-      (price.source === 'tld' || price.source === 'base') &&
+      (registrar === 'godaddy' ||
+        price.source === 'tld' ||
+        price.source === 'base') &&
       d.accountId &&
       !d.deleted &&
       supportsOwnedRenewalQuote(registrar, tldOf(d.domainName));
     out[key] = {
       ...price,
+      ...(registrar === 'godaddy' && price.source === 'api'
+        ? {
+            quoteSource: 'saved' as const,
+            observedAt: quotes[key]?.data.renewalQuote?.observedAt ?? null,
+          }
+        : {}),
       accountId: d.accountId,
       ...(canCheckQuote ? { canCheckQuote: true } : {}),
     };
@@ -1332,7 +1400,12 @@ export async function getRegistrarRenewalQuote(
 
   const options = { retries: 0, timeout: 15_000 };
   let quote: RenewalQuote | null;
-  if (registrar === 'namecheap') {
+  if (registrar === 'godaddy') {
+    const client = getRegistrarClient(registrar, id);
+    const generation = generations.get(id);
+    quote = await readGoDaddyQuote(client, domain);
+    if (generations.get(id) !== generation) return null;
+  } else if (registrar === 'namecheap') {
     // Namecheap's getPricing returns a TLD rate. Only domains.check can
     // return a price for this exact premium name.
     try {
@@ -1372,16 +1445,43 @@ export async function getRenewalPriceLive(
   accountId?: string,
 ): Promise<RenewalPricing> {
   accountId = resolveDomainAccount(name, domain, accountId).id;
+  const entry = name === 'godaddy' ? readRegistrarEntry(accountId) : null;
+  const held = entry?.domains.some(
+    (row) => !row.deleted && toAscii(row.domainName) === toAscii(domain),
+  );
+  const client = held ? getRegistrarClient(name, accountId) : null;
+  const generation = generations.get(accountId);
   const live =
-    name === 'godaddy' || usesPerNameQuote(name, tldOf(domain))
-      ? await fetchRenewalQuote(name, domain, accountId)
-      : null;
-  // Without a live quote, use the one Sync stored (a Namecheap premium, say).
-  const quote =
-    live ??
-    readEntry<DetailRecord>('detail', detailKey(accountId, domain))?.data
-      .renewalQuote;
-  return { ...resolvePricing(name, domain, quote, accountId), accountId };
+    name === 'godaddy'
+      ? client
+        ? await readGoDaddyQuote(client, domain)
+        : null
+      : usesPerNameQuote(name, tldOf(domain))
+        ? await fetchRenewalQuote(name, domain, accountId)
+        : null;
+  const current =
+    live?.renewal != null &&
+    (name !== 'godaddy' || generation === generations.get(accountId));
+  const quote = current
+    ? live
+    : readEntry<DetailRecord>('detail', detailKey(accountId, domain))?.data
+        .renewalQuote;
+  const price = resolvePricing(name, domain, quote, accountId);
+  return {
+    ...price,
+    accountId,
+    ...(name === 'godaddy'
+      ? {
+          inventoryAt: entry?.lastSyncedAt ?? null,
+          ...(price.source === 'api'
+            ? {
+                observedAt: quote?.observedAt ?? null,
+                quoteSource: current ? ('live' as const) : ('saved' as const),
+              }
+            : {}),
+        }
+      : {}),
+  };
 }
 
 // The registrar-client library lists its config fields in an order that puts a

@@ -337,6 +337,20 @@ function RenewalCell({
   quoteTarget?: DomainTarget;
 }) {
   if (info === undefined && loading) return <CellSkeleton align="right" />;
+  if (
+    info?.canCheckQuote &&
+    info.renewal == null &&
+    quoteTarget?.registrar === 'godaddy'
+  )
+    return (
+      <RenewalQuoteTrigger
+        key={domainKey(quoteTarget)}
+        target={quoteTarget}
+        estimate="Check price"
+        title="No saved price"
+        numberFormat={numberFormat}
+      ></RenewalQuoteTrigger>
+    );
   if (!info || info.renewal == null) {
     return <span className="text-muted-foreground/50">—</span>;
   }
@@ -346,7 +360,11 @@ function RenewalCell({
     preferred,
     numberFormat,
   );
-  const title = `Renewal source: ${SOURCE_LABEL[info.source]}`;
+  const saved =
+    info.registrar === 'godaddy' && info.source === 'api'
+      ? ' Saved quote. Checkout may differ.'
+      : '';
+  const title = `Renewal source: ${SOURCE_LABEL[info.source]}${saved}${info.observedAt ? ' Observed ' + new Date(info.observedAt).toLocaleString() : ''}`;
   return info.canCheckQuote && quoteTarget ? (
     <RenewalQuoteTrigger
       key={domainKey(quoteTarget)}

@@ -237,6 +237,12 @@ export class DemoRegistrar implements Registrar {
     );
   }
 
+  getRenewalQuote(): Promise<never> {
+    return Promise.reject(
+      new NotImplementedError('No live registrar quotes in the demo'),
+    );
+  }
+
   getPricing(tldOrDomain: string, opts?: RequestOptions): Promise<TldPricing> {
     return this.call('getPricing', opts, () => {
       const tld = tldOrDomain.includes('.') ? tldOf(tldOrDomain) : tldOrDomain;
