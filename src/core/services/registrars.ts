@@ -1378,9 +1378,10 @@ export async function getRenewalPriceLive(
       : null;
   // Without a live quote, use the one Sync stored (a Namecheap premium, say).
   const quote =
-    live ??
-    readEntry<DetailRecord>('detail', detailKey(accountId, domain))?.data
-      .renewalQuote;
+    live?.renewal != null
+      ? live
+      : readEntry<DetailRecord>('detail', detailKey(accountId, domain))?.data
+          .renewalQuote;
   return { ...resolvePricing(name, domain, quote, accountId), accountId };
 }
 
