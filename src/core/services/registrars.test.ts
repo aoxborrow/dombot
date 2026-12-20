@@ -1390,6 +1390,23 @@ describe('Namecheap detail', () => {
     });
   });
 
+  it.each([true, false])(
+    'keeps the latest quote when an in-flight detail completes (full read %s)',
+    async (full) => {
+      const key = 'namecheap:pricing.io';
+      const recent = { renewal: 1400, currency: 'USD' };
+      store.detail[key] = { data: { renewalQuote: quote }, fetchedAt: 1 };
+      clientMethods.getDomain.mockImplementationOnce(async () => {
+        store.detail[key] = { data: { renewalQuote: recent }, fetchedAt: 2 };
+        if (!full) throw Error('No detail');
+        return nc({ domainName: 'pricing.io', nameservers: ['ns1.x'] });
+      });
+      clientMethods.getNameservers.mockResolvedValue(['ns1.x']);
+      await getDomainDetail('namecheap', 'pricing.io', true);
+      expect(store.detail[key].data).toMatchObject({ renewalQuote: recent });
+    },
+  );
+
   it('stores a premium quote without making old detail look fresh', async () => {
     listPortfolio.mockResolvedValue({
       domains: [nc({ domainName: 'fancy.io' })],

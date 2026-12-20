@@ -1669,11 +1669,12 @@ export async function getDomainDetail(
   const client = getRegistrarClient(name, accountId);
   const generation = generations.get(accountId) ?? 0;
   const key = detailKey(accountId, domainName);
-  // Preserve any renewal quote captured at Sync when we rewrite this entry below,
-  // so refreshing detail doesn't drop the domain's price.
-  const priorQuote = readEntry<DetailRecord>('detail', key)?.data.renewalQuote;
-  const withQuote = <T extends object>(record: T): T & DetailRecord =>
-    priorQuote ? { ...record, renewalQuote: priorQuote } : record;
+  // Sync can replace or clear the price while provider reads are in flight.
+  // Read it immediately before either detail write, never before the awaits.
+  const withQuote = <T extends object>(record: T): T & DetailRecord => {
+    const current = readEntry<DetailRecord>('detail', key)?.data.renewalQuote;
+    return current ? { ...record, renewalQuote: current } : record;
+  };
   if (!refresh) {
     const cached = readEntry<DetailRecord>('detail', key);
     // Serve a fresh-enough cached partial without any network calls. An entry
