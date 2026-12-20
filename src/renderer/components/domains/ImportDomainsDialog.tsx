@@ -1,3 +1,4 @@
+import { importProgress } from './import-progress';
 import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CircleAlert, FileUp, Info, Pencil, Upload } from 'lucide-react';
@@ -200,6 +201,9 @@ export function ImportDomainsDialog({ onClose }: { onClose: () => void }) {
   const [table, setTable] = useState<ImportTable | null>(null);
   const [setup, setSetup] = useState<ImportSetup | null>(null);
   const [built, setBuilt] = useState<BuiltRows | null>(null);
+  const checkpoint = useRef<ReturnType<
+    typeof importProgress<ImportRow, ImportPlan>
+  > | null>(null);
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [source, setSource] = useState<Source>('typed');
   const [typed, setTyped] = useState<TypedFields>({
@@ -235,6 +239,7 @@ export function ImportDomainsDialog({ onClose }: { onClose: () => void }) {
         );
         return false;
       }
+      checkpoint.current = null;
       setBuilt(rows);
       setPlan(
         rows.rows.length > 0
@@ -414,20 +419,24 @@ export function ImportDomainsDialog({ onClose }: { onClose: () => void }) {
     if (!built || built.rows.length === 0) return;
     setBusy(true);
     setError(null);
-    const importId = newEventId();
+    const progress = (checkpoint.current ??= importProgress<
+      ImportRow,
+      ImportPlan
+    >(built.rows, newEventId(), CHUNK));
+    const importId = progress.id;
     const total = { new: 0, update: 0, unchanged: 0, history: 0 };
     const outcomes: ImportOutcome[] = [];
     let newFolders: string[] = [];
     let wrote = false;
     try {
-      for (let i = 0; i < built.rows.length; i += CHUNK) {
-        setProgress(i / built.rows.length);
+      const receipts = await progress.resume(async (chunk, id, offset) => {
+        setProgress(offset / built.rows.length);
         await paint();
-        const done = await window.api.importDomains(
-          built.rows.slice(i, i + CHUNK),
-          { importId },
-        );
+        const done = await window.api.importDomains(chunk, { importId: id });
         wrote = true;
+        return done;
+      });
+      for (const done of receipts) {
         for (const k of Object.keys(total) as (keyof typeof total)[])
           total[k] += done.counts[k];
         outcomes.push(...done.outcomes);
@@ -438,7 +447,7 @@ export function ImportDomainsDialog({ onClose }: { onClose: () => void }) {
       setStep('done');
     } catch (err) {
       setError(
-        `${message(err)} Rows already imported stay; importing again finishes the rest.`,
+        `${message(err)} ${progress.confirmed.toLocaleString()} rows confirmed. Check your portfolio before retrying the unconfirmed rows.`,
       );
     } finally {
       // Show what was written, even when a later chunk failed.
@@ -841,9 +850,11 @@ export function ImportDomainsDialog({ onClose }: { onClose: () => void }) {
                   >
                     {busy && progress !== null
                       ? `Importing… ${Math.round(progress * 100)}%`
-                      : toImport === 0
-                        ? 'Nothing to import'
-                        : `Import ${toImport.toLocaleString('en-US')} name${toImport === 1 ? '' : 's'}`}
+                      : error
+                        ? 'Resume import'
+                        : toImport === 0
+                          ? 'Nothing to import'
+                          : `Import ${toImport.toLocaleString('en-US')} name${toImport === 1 ? '' : 's'}`}
                   </Button>
                 </>
               )}
