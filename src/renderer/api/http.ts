@@ -1,3 +1,4 @@
+import { confirmedImport } from './import-receipt';
 import type {
   BulkJob,
   BulkProgress,
@@ -412,7 +413,12 @@ export function createHttpApi(): DombotApi {
     setPurchase: m('setPurchase'),
     setNotes: m('setNotes'),
     previewDomainImport: m('previewDomainImport'),
-    importDomains: m('importDomains'),
+    importDomains: async (rows, options) =>
+      confirmedImport(
+        await call('importDomains', [rows, options]),
+        rows,
+        options.importId,
+      ),
     getImportedDomains: m('getImportedDomains'),
     updateImportedDomain: m('updateImportedDomain'),
     getListPrices: m('getListPrices'),
