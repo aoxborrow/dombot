@@ -307,6 +307,39 @@ describe('multi-account storage, routing and portable migration', () => {
     expect(readEntry('portfolio', 'dynadot')).toEqual(prior);
   });
 
+  it('does not restore credentials when removal finishes during a connection check', async () => {
+    const company = await twoAccounts();
+    writeEntry('portfolio', company.id, {
+      domains: [],
+      lastError: 'Unauthorized',
+      authentication: { state: 'paused' },
+    });
+    const replacement = { apiKey: 'new-key', apiSecret: 'test-secret' };
+    createRegistrar('dynadot', replacement);
+    const check = fakes.providers.get(replacement.apiKey)!.testConnection;
+    let finish!: () => void;
+    check.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ success: true });
+        }),
+    );
+    const saving = saveRegistrarCredentials(
+      'dynadot',
+      replacement,
+      company.id,
+      false,
+    );
+    expect(check).toHaveBeenCalledOnce();
+    await removeRegistrarAccount(company.id);
+    finish();
+    await expect(saving).rejects.toThrow(/Unknown account/);
+    await flushWrites();
+    await hydrateStores();
+    expect(getStoredCredentials(company.id)).toEqual({});
+    expect(getStoredCredentials('dynadot').apiKey).toBe('personal');
+  });
+
   it('updating, disabling and removing one account preserves the sibling', async () => {
     const company = await twoAccounts();
     const prior = readEntry('portfolio', 'dynadot');

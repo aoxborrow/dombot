@@ -1211,14 +1211,20 @@ export async function setRegistrarEnabledCached(
   return assemblePortfolio();
 }
 
+// Serialize just the final credential writes and removal for each account.
+// A slow provider check must never hold up an account removal.
+const changeConnection = serialByKey();
+
 export async function removeRegistrarAccount(accountId: string): Promise<void> {
-  accountById(accountId);
-  // A market account on this account's key (Dynadot's) goes with it.
-  await removeMarketAccountsOf(accountId);
-  invalidateAccount(accountId);
-  await setStoredCredentials(accountId, {});
-  clearRegistrarData(accountId);
-  await removeAccountRecord(accountId);
+  await changeConnection(accountId, async () => {
+    accountById(accountId);
+    // A market account on this account's key (Dynadot's) goes with it.
+    await removeMarketAccountsOf(accountId);
+    invalidateAccount(accountId);
+    await setStoredCredentials(accountId, {});
+    clearRegistrarData(accountId);
+    await removeAccountRecord(accountId);
+  });
 }
 
 /** Drops a registrar's cached portfolio slice and every one of its detail entries. */
@@ -1669,15 +1675,19 @@ export async function saveRegistrarCredentials(
     );
     if (failure) throw new Error(failure);
   }
-  invalidateAccount(account.id);
-  // The proxy no longer lives in the credentials; never let it back in.
-  const clean = { ...creds };
-  delete clean.proxyUrl;
-  delete clean.proxyIp;
-  await setStoredCredentials(account.id, clean);
-  if (useProxy !== undefined)
-    await setAccountProxy(account.id, useProxy ? DEFAULT_PROXY_ID : null);
-  clearRegistrarData(account.id);
+  await changeConnection(account.id, async () => {
+    // The account may have been removed during either provider check.
+    accountById(account.id);
+    invalidateAccount(account.id);
+    // The proxy no longer lives in the credentials; never let it back in.
+    const clean = { ...creds };
+    delete clean.proxyUrl;
+    delete clean.proxyIp;
+    await setStoredCredentials(account.id, clean);
+    if (useProxy !== undefined)
+      await setAccountProxy(account.id, useProxy ? DEFAULT_PROXY_ID : null);
+    clearRegistrarData(account.id);
+  });
 }
 
 /**
