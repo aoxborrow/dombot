@@ -1,3 +1,9 @@
+import {
+  afterInventoryFailure,
+  authenticationFailed,
+  automaticSyncHeld,
+  credentialRecovery,
+} from '../../shared/credential-recovery';
 import { API_TIMEOUT_MS } from '../api-timeout';
 import { protectRegistrar } from './registrar-errors';
 import { importedRows } from '../../shared/imported-domains';
@@ -192,6 +198,7 @@ type CachedDomain = Omit<Domain, 'source'>;
  * set the error.
  */
 interface RegistrarPortfolioEntry {
+  authentication?: RegistrarMeta['sync']['authentication'];
   domains: CachedDomain[];
   lastSyncedAt: number | null;
   lastError: string | null;
@@ -691,6 +698,12 @@ async function performInventorySync(
     };
   }
   if ((generations.get(accountId) ?? 0) !== generation) return;
+  if (entry.lastError)
+    entry.authentication = afterInventoryFailure(
+      credentialRecovery(prev),
+      authenticationFailed(failure),
+      entry.lastErrorAt!,
+    );
   if (name === 'dynadot' && failure instanceof RateLimitError) {
     const attempts = (scheduled ? (prev?.recovery?.attempts ?? 0) : 0) + 1;
     const reported = failure.retryAfter;
@@ -773,8 +786,11 @@ function syncRegistrarInto(
  * look fresh. Uses the host's existing scheduler; creates no extra timer. */
 export async function retryDeferredSyncs(): Promise<boolean> {
   const due = getActiveAccounts().filter((account) => {
+    const entry = readRegistrarEntry(account.id);
+    const auth = credentialRecovery(entry);
+    if (auth) return !automaticSyncHeld(auth, Date.now());
     if (account.registrar !== 'dynadot') return false;
-    const recovery = readRegistrarEntry(account.id)?.recovery;
+    const recovery = entry?.recovery;
     return recovery?.state === 'deferred' && recovery.retryAt <= Date.now();
   });
   if (!due.length) return false;
@@ -1148,7 +1164,15 @@ export async function getPortfolio(
   if (refresh) {
     // Only sync enabled registrars — a disabled one keeps its credentials but is
     // deliberately skipped.
-    await syncAccounts(getActiveAccounts(), scheduled);
+    await syncAccounts(
+      getActiveAccounts().filter((account) => {
+        const auth = credentialRecovery(readRegistrarEntry(account.id));
+        return scheduled
+          ? !automaticSyncHeld(auth, Date.now())
+          : auth?.state !== 'paused';
+      }),
+      scheduled,
+    );
   }
   return assemblePortfolio();
 }
@@ -1465,6 +1489,9 @@ export function getRegistrarMetadata(): RegistrarMeta[] {
         domainCount: sync?.domains.filter(hasDomainName).length ?? 0,
         trackedSince: account.trackedSince ?? null,
         ...(sync?.recovery ? { recovery: sync.recovery } : {}),
+        ...(credentialRecovery(sync)
+          ? { authentication: credentialRecovery(sync) }
+          : {}),
       },
     };
   });
@@ -1620,6 +1647,17 @@ export async function saveRegistrarCredentials(
   // New or changed Optional settings are tried before they're kept, over the
   // route the account will use.
   const stored = getStoredCredentials(account.id);
+  if (credentialRecovery(readRegistrarEntry(account.id))) {
+    const candidate = protectRegistrar(
+      buildProvider(name, creds, account.id, proxy),
+      creds,
+    );
+    const result = await new RegistrarClient(candidate).testConnection();
+    if (!result.success)
+      throw new Error(
+        'Connection check failed. Check your credentials and access. Your saved connection has not changed.',
+      );
+  }
   const optional = OPTIONAL_CONFIG_FIELDS[name] ?? [];
   if (optional.some((f) => (creds[f.name] ?? '') !== (stored[f.name] ?? ''))) {
     const secrets: Record<string, string | undefined> = { ...stored, ...creds };

@@ -625,6 +625,7 @@ export interface RegistrarConfigField {
  * configured-but-not-connected / connected) and the status-bar pill.
  */
 export interface RegistrarSync {
+  authentication?: import('./credential-recovery').CredentialRecovery;
   /** Persisted Dynadot inventory rate-limit recovery. Cleared on success;
    * scheduled retries stop after three failures until the owner retries. */
   recovery?: {
