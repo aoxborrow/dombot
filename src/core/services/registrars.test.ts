@@ -49,6 +49,7 @@ vi.mock('./cache', () => ({
 
 // Shared, scriptable client methods (the same fn refs land on every built client).
 const clientMethods = {
+  testConnection: vi.fn(),
   setAutoRenew: vi.fn(),
   lockDomain: vi.fn(),
   unlockDomain: vi.fn(),
@@ -160,6 +161,7 @@ import {
   setNameserversCached,
   setPrivacyCached,
   syncRegistrar,
+  saveRegistrarCredentials,
 } from './registrars';
 
 function domain(
@@ -1490,4 +1492,65 @@ describe('Namecheap detail', () => {
     expect(resolveNs).not.toHaveBeenCalled();
     expect(store.detail['namecheap:a.com']).toBe(before);
   });
+});
+
+it('pauses only the rejected account, keeps holdings and resumes on targeted success', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1800000000000);
+  try {
+    const scheduled = () => getPortfolio(true, true);
+    seedSlice(
+      'dynadot',
+      [domain({ domainName: 'saved.example', registrar: 'dynadot' })],
+      { lastSyncedAt: 4242 },
+    );
+    const denied = {
+      domains: [],
+      errors: [
+        { error: Object.assign(new Error('Unauthorized'), { status: 401 }) },
+      ],
+    };
+    const ok = { domains: [], errors: [] };
+    listPortfolio.mockResolvedValue(denied);
+    await syncRegistrar('dynadot');
+    const data = () =>
+      store.portfolio.dynadot.data as {
+        authentication?: { state: string; retryAt?: number };
+        lastSyncedAt: number;
+        lastError: string | null;
+      };
+    expect(data().authentication).toEqual({
+      state: 'retry',
+      retryAt: 1800086400000,
+    });
+    listPortfolio.mockClear().mockResolvedValue(ok);
+    await scheduled();
+    expect(listPortfolio).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(1800086400000);
+    listPortfolio.mockClear().mockResolvedValueOnce(denied);
+    const cached = await scheduled();
+    expect(listPortfolio).toHaveBeenCalledTimes(2);
+    expect(data().authentication?.state).toBe('paused');
+    expect(data().lastSyncedAt).toBe(4242);
+    expect(cached.domains.map((d) => d.domainName)).toContain('saved.example');
+    clientMethods.testConnection.mockResolvedValueOnce({ success: false });
+    await expect(
+      saveRegistrarCredentials('dynadot', { apiKey: 'invalid' }),
+    ).rejects.toThrow(/Connection check failed/);
+    expect(data().authentication?.state).toBe('paused');
+    expect(data().lastSyncedAt).toBe(4242);
+    now.mockReturnValue(1801086400000);
+    listPortfolio.mockClear();
+    await scheduled();
+    await getPortfolio(true);
+    expect(listPortfolio).toHaveBeenCalledTimes(2);
+    await syncRegistrar('dynadot');
+    expect(data().authentication).toBeUndefined();
+    expect(data().lastError).toBeNull();
+    expect(data().lastSyncedAt).toBe(Date.now());
+    listPortfolio.mockClear();
+    await scheduled();
+    expect(listPortfolio).toHaveBeenCalledTimes(2);
+  } finally {
+    now.mockRestore();
+  }
 });

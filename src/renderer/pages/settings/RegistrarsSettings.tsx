@@ -721,7 +721,13 @@ function AccountCard({
               <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
             )}
             <span className="min-w-0 break-words">
-              {sync.lastError}
+              {sync.authentication?.state === 'paused'
+                ? 'Automatic sync paused after repeated credential failures. Check your domains and renewal dates at the registrar. Update this connection and save, or choose Sync now if access has been restored. Saved dates may be out of date.'
+                : sync.authentication?.state === 'retry'
+                  ? 'The registrar rejected this connection. Check your credentials. Automatic sync can retry after ' +
+                    new Date(sync.authentication.retryAt).toLocaleString() +
+                    '.'
+                  : sync.lastError}
               {retryAt != null && (
                 <> Sync is available again after {clockTime(retryAt)}.</>
               )}
@@ -1328,7 +1334,9 @@ function SyncStatus({
       <span className="flex items-center gap-1.5">
         <CircleAlert className="size-3.5 shrink-0 text-destructive" />
         <span className="text-[13px] font-medium text-destructive">
-          Sync failed
+          {meta.sync.authentication?.state === 'paused'
+            ? 'Reconnect required'
+            : 'Sync failed'}
         </span>
       </span>
     );
